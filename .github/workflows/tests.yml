@@ -24,7 +24,7 @@ jobs:
           sparse-checkout: packages/sdk/include
           persist-credentials: false
       - if: runner.os == 'Windows'
-        run: cmake -S . -B build -DSWOFTY_SDK_INCLUDE=sdk/packages/sdk/include
+        run: cmake -S . -B build -T ClangCL -DSWOFTY_SDK_INCLUDE=sdk/packages/sdk/include
       - if: runner.os != 'Windows'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release
