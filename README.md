@@ -1,4 +1,4 @@
-# Adaptive ERS 2026 — 0.1.0 first pass
+# Adaptive ERS 2026 — 0.2.0 development preview
 
 Standalone **source preview**, not a release DLL. The native game remains the sole ERS authority; there are deliberately no game memory writes, hooks that change physics, VTF edits, AI table edits, or input injection. This keeps existing MFD and AI strategy intact. Do not run the older ERS modifier alongside diagnostic baselines; compare stock first.
 
@@ -8,6 +8,11 @@ Standalone **source preview**, not a release DLL. The native game remains the so
 - Read-only Swofty adapter: bounded 32 vehicle ID scan at nominal 10 Hz, logs at 1 Hz, separate player/AI observations. Session, flag, pit, HUD, data-availability and snapshot checks. Only race/sprint sessions; no claims of online eligibility. Test in offline single-player only.
 - Swofty ADDON SETTINGS options for observation, AI inclusion, hypothetical mode assumption and controller tuning. No replacement of native MFD mode selector or new hotkey.
 - Bounded profile parser; exact internal circuit name and track length (within 2 m); no automatic fallback to another circuit. Profiles loaded once on addon init.
+
+## v0.2.0: observed energy learning
+The optional learning setting (on by default) samples actual battery energy at 16 equally spaced distance intervals and linearly interpolates crossings. Only complete laps between two observed start/finish crossings, with unchanged raw ERS mode and continuous valid telemetry, are accepted. Each car and raw mode has its own bounded count, mean and sample standard deviation; no mixing of player and AI or drivers sharing an index. Interrupted observations, stale frames and invalid snapshots clear history conservatively. Mixed-mode laps are discarded; no boost verification is available. The diagnostic log emits one record per completed accepted lap with net_j, mean_j and sd_j arrays, positive for drain. A count of three or more is a useful initial review threshold, not proof of a reliable model. Learning is session-local and does not replace hand-calibrated profiles, infer unconstrained demand, set priorities or modify any game value. Logs from earlier timelines can remain on disk; use session/lap context when analysing them.
+
+The adapter now ignores duplicate fresh snapshots until the freshness limit, verifies the sequence before and after collecting the full car array, and checks participant/control-role identity. It subscribes to both session boundaries. Portable tests run in CI on Linux and Windows. Native SDK build and gameplay remain unverified.
 
 ## Build and test
 Host tests: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.
