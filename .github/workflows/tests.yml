@@ -1,4 +1,4 @@
-name: Portable regression tests
+name: ERS regression tests
 on:
   push:
     branches: [main, dev]
@@ -14,6 +14,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Check out Swofty SDK headers
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v4
+        with:
+          repository: Swofty-Developments/SwoftyLauncher
+          ref: ccb0c7c429f8321ae1924cbc6b9e6a69ced8422c
+          path: sdk
+          sparse-checkout: packages/sdk/include
+          persist-credentials: false
+      - if: runner.os == 'Windows'
+        run: cmake -S . -B build -DSWOFTY_SDK_INCLUDE=sdk/packages/sdk/include
+      - if: runner.os != 'Windows'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure

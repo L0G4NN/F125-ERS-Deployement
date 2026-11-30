@@ -43,6 +43,10 @@ class LeaseManager {
         slot={};return true;
     }
 public:
+    LeaseManager() = default;
+    LeaseManager(const LeaseManager&) = delete;
+    LeaseManager& operator=(const LeaseManager&) = delete;
+
     bool faulted() const{return fault;}
     bool restore_all(LeaseBackend& backend){
         bool ok=true;
@@ -66,7 +70,10 @@ public:
         if(slot.token&&slot.id==r.id&&slot.scale==scale)return LeaseResult::held;
         if(!drop(slot,backend)){restore_all(backend);return LeaseResult::restore_failed;}
         auto token=backend.acquire(r.id,scale);
-        if(!token){fault=true;restore_all(backend);return LeaseResult::acquire_failed;}
+        if(!token){
+            fault=true;
+            return restore_all(backend)?LeaseResult::acquire_failed:LeaseResult::restore_failed;
+        }
         slot={token,r.id,scale};return LeaseResult::simulated_apply;
     }
 };
