@@ -1,22 +1,34 @@
 # Adaptive ERS 2026 — 0.1.0 first pass
 
-Standalone source preview for F1 25 via Swofty. Observation only; no game memory or physics writes. The native ERS system remains authoritative. The first pass includes a portable C++20 controller, circuit profiles, regression tests and a Swofty adapter.
+Standalone **source preview**, not a release DLL. The native game remains the sole ERS authority; there are deliberately no game memory writes, hooks that change physics, VTF edits, AI table edits, or input injection. This keeps existing MFD and AI strategy intact. Do not run the older ERS modifier alongside diagnostic baselines; compare stock first.
+
+## Implemented
+- Portable controller (C++20) and regression tests. Forecasts minimum projected battery energy to the lap end from a calibrated per-track profile, using joules, and clamps projected charging to capacity.
+- Per-car confirmation dwell; low priority alone never triggers a recommendation. Only a predicted reserve deficit plus eligible full-throttle low-priority region yields a hypothetical deployment reduction; no forced harvest. Non-medium/unknown mode, boost, invalid data and rewind reset decisions. No hardcoded FIA power limits or purported regulatory compliance; native game enforces actual limits.
+- Read-only Swofty adapter: bounded 32 vehicle ID scan at nominal 10 Hz, logs at 1 Hz, separate player/AI observations. Session, flag, pit, HUD, data-availability and snapshot checks. Only race/sprint sessions; no claims of online eligibility. Test in offline single-player only.
+- Swofty ADDON SETTINGS options for observation, AI inclusion, hypothetical mode assumption and controller tuning. No replacement of native MFD mode selector or new hotkey.
+- Bounded profile parser; exact internal circuit name and track length (within 2 m); no automatic fallback to another circuit. Profiles loaded once on addon init.
 
 ## Build and test
+Host tests: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.
 
-`cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`
+Windows DLL: obtain the **matching installed Swofty release SDK** (directory containing `swofty_api.h` and `swofty/`). Configure on Windows with `cmake -S . -B build -DSWOFTY_SDK_INCLUDE=C:/path/to/sdk/include`, build `cmake --build build --config Release`, and copy `adaptive_ers.dll` to `native/`. Alternatively `zig c++ -target x86_64-windows-gnu -std=c++23 -O2 -shared -I/path/to/sdk/include -o native/adaptive_ers.dll native/src/plugin.cpp`. Validate against that SDK before installing with `swofty addons install .`; enable `l0g4nn.adaptive-ers-2026` and run only an offline test profile. The native adapter has not been compiled against the SDK or run in the game in this environment. Check `swofty/loader.log` for initialization and observed per-car records. Disable the addon to stop all observations.
 
-Windows DLL: configure with `-DSWOFTY_SDK_INCLUDE=C:/path/to/sdk/include`, build Release and copy `adaptive_ers.dll` to `native/`. Use the matching installed SDK. Windows integration and gameplay remain untested. Test only offline.
+## Circuit configuration
+`profiles/track_profiles.txt` accepts whitespace-separated rows: internal track name, length in metres, `medium`, start/end lap fractions, deployment priority [0,1], expected net battery drain over that segment (J; negative = net charge). Rows must cover [0,1] continuously and in order. Default file has comments only. No guessed Bahrain or other circuit calibration is shipped. Exact track key/length are logged when observing a valid session. Editing the file requires restart; use the actual storage file for the active profile, not a different profile. The forecast is a manually calibrated, piecewise linear estimate, not an automatically learned or validated model. Priority >=0.5 protects deployment. Native mode semantics always take precedence; only medium is modelled in this pass.
 
-## Configuration
+`shadow_medium_assumption` is off by default. Current SDK docs label raw mode 1 medium but do not establish every 2026 mode or boost state. Turning this option on permits hypothetical model outputs only; it is **not** evidence of a safe binding or a reliable strategy. No live control is possible regardless of this option. The per-car forecast assumes a shared track baseline (not yet per-driver calibration). Proposed watts are not a prediction of actual torque or battery charging.
 
-`profiles/track_profiles.txt`: exact internal track name, length in metres, `medium`, start/end lap fractions, priority [0,1], expected net battery drain in joules (negative for charge). Cover [0,1] continuously. No real profiles are calibrated yet. Shadow mode is off by default and assumes raw mode 1 means medium and no boost is active; hypothetical output only.
+## Next implementation gates
+1. Build against the installed SDK, verify raw telemetry for both player and AI against game traces, including 2026 mode and boost transitions, flags, restart and flashback. Capture stock vs older plugin at matched difficulty, setup, weather and fuel; compare speed, lap times, deployment/harvest, SOC and native mode. The previous plugin source was unavailable, so the original cause is not established.
+2. Verify deployment and harvest writers, ownership, invocation order, units, range, lifetime, native fallback and independent Steam/EA build proofs. Swofty documentation explicitly marks these writers and overtake gating unknown. Do not invent offsets or activate unverified writes. Keep boost and player MFD authoritative, AI native attack/defend authoritative.
+3. Learn energy budgets per circuit, car and native mode from clean baseline laps; add model confidence, invalidation on strategy change, robust forecast and release hysteresis. Add calibrated FIA/2026 limits once the game model and applicable regulation version are established. Add full per-mode profiles, track-map editor and persistence rather than duplicating native selectors.
+4. After a verified write path exists, add one exclusive authority adapter with native passthrough as default; test single player first, then AI, compare baseline lap pace and SOC, verify no high-SOC clipping due to zones alone. Include boost, AI traffic, different sessions, safety car, pit, wet, flashback, missing data, addon disable and other addons. This preview must not be marketed as a clipping fix until A/B validated.
 
-## Development gates
-
-1. Verify live mode semantics, telemetry units, flags and AI pace against stock.
-2. Learn circuit and per-car energy forecasts from clean laps.
-3. Verify a supported deployment/harvest write binding and native fallback before introducing any gameplay changes.
-4. Add per-mode profiles and graphical circuit editor; validate clipping and AI performance offline.
-
-SDK: https://github.com/Swofty-Developments/SwoftyLauncher
+## API references
+- https://f1.swofty.net/reference/std/live.html
+- https://f1.swofty.net/reference/std/settings.html
+- https://f1.swofty.net/reference/std/storage.html
+- https://f1.swofty.net/reference/addons/native-plugins.html
+- https://f1.swofty.net/std/systems/power-units.html
+- https://github.com/Swofty-Developments/SwoftyLauncher (SDK headers checked via repository connector)
