@@ -15,7 +15,7 @@ struct Zone { double start, end, priority, net_j; }; // positive net_j consumes 
 struct Profile {
     std::string track; double length_m{}; Mode mode{Mode::unknown}; std::vector<Zone> zones;
     bool valid() const {
-        if(track.empty() || !std::isfinite(length_m) || length_m<=0 || mode!=Mode::medium || zones.empty() || zones.size()>128) return false;
+        if(track.empty() || !std::isfinite(length_m) || length_m<=0 || mode==Mode::unknown || zones.empty() || zones.size()>128) return false;
         double end=0;
         for(auto z:zones) {
             if(!std::isfinite(z.start)||!std::isfinite(z.end)||!std::isfinite(z.priority)||!std::isfinite(z.net_j)||
@@ -32,9 +32,11 @@ inline std::optional<std::vector<Profile>> parse_profiles(const std::string& tex
     while(std::getline(in,line)) {
         if(line.find_first_not_of(" \t\r")==std::string::npos || line[line.find_first_not_of(" \t\r")]=='#') continue;
         std::istringstream row(line); std::string key,mode,extra; double len; Zone z;
-        if(!(row>>key>>len>>mode>>z.start>>z.end>>z.priority>>z.net_j) || row>>extra || mode!="medium" || key.size()>47) return {};
-        auto it=std::find_if(out.begin(),out.end(),[&](const auto& p){return p.track==key;});
-        if(it==out.end()){if(out.size()>=64)return {};out.push_back({key,len,Mode::medium,{}});it=out.end()-1;}
+        if(!(row>>key>>len>>mode>>z.start>>z.end>>z.priority>>z.net_j) || row>>extra || key.size()>47) return {};
+        const Mode parsed=mode=="none"?Mode::none:mode=="medium"?Mode::medium:mode=="overtake"?Mode::overtake:mode=="hotlap"?Mode::hotlap:Mode::unknown;
+        if(parsed==Mode::unknown)return {};
+        auto it=std::find_if(out.begin(),out.end(),[&](const auto& p){return p.track==key&&p.mode==parsed;});
+        if(it==out.end()){if(out.size()>=64)return {};out.push_back({key,len,parsed,{}});it=out.end()-1;}
         if(it->length_m!=len||it->zones.size()>=128)return {};
         it->zones.push_back(z);
     }
@@ -74,5 +76,5 @@ inline Decision evaluate(State& state,const Sample& s,const Profile* p,const Set
     return {Reason::deficit,deficit,std::min({s.deploy_w,s.max_deploy_w*cfg.max_reduction_fraction*(1-priority),deficit/2.0})};
 }
 inline const char* name(Reason r){switch(r){case Reason::invalid:return "invalid";case Reason::native_mode:return "native_mode";case Reason::no_profile:return "no_profile";case Reason::no_deficit:return "no_deficit";case Reason::protected_zone:return "protected_zone";case Reason::confirming:return "confirming";case Reason::deficit:return "deficit";}return "unknown";}
-inline const Profile* match(const std::vector<Profile>& ps,const std::string& track,double length){for(const auto& p:ps)if(p.track==track&&std::isfinite(length)&&std::abs(p.length_m-length)<=2)return &p;return nullptr;}
+inline const Profile* match(const std::vector<Profile>& ps,const std::string& track,double length,Mode mode=Mode::medium){for(const auto& p:ps)if(p.track==track&&p.mode==mode&&std::isfinite(length)&&std::abs(p.length_m-length)<=2)return &p;return nullptr;}
 }

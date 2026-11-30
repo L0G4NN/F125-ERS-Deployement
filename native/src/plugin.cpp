@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "learner.hpp"
+#include "capability_probe.hpp"
 #include <swofty/events.hpp>
 #include <swofty/live.hpp>
 #include <swofty/mixin.hpp>
@@ -10,6 +11,7 @@ namespace live=swofty::live;
 SWOFTY_SETTING(bool, observe, true);
 SWOFTY_SETTING(bool, include_ai, true);
 SWOFTY_SETTING(bool, learn_laps, true);
+SWOFTY_SETTING(bool, probe_ers_fields, false);
 SWOFTY_SETTING(bool, shadow_medium_assumption, false);
 SWOFTY_SETTING(int, reserve_percent, 15);
 SWOFTY_SETTING(int, reduction_percent, 20);
@@ -20,12 +22,13 @@ std::array<ers::State,live::max_cars> states{};
 std::array<ers::Learner,live::max_cars> learners{};
 struct Identity { uint32_t participant; bool player,ai; bool operator==(const Identity&) const = default; };
 std::array<std::optional<Identity>,live::max_cars> identities{};
-void reset_car(uint32_t id) { states[id]={};learners[id].reset();identities[id].reset(); }
+std::array<bool,live::max_cars> probed{};
+void reset_car(uint32_t id) { states[id]={};learners[id].reset();identities[id].reset();probed[id]=false; }
 std::optional<uint64_t> last_frame;
 std::optional<uint32_t> generation;
 std::string last_track;
 double tick_elapsed=0, log_elapsed=0, fresh_elapsed=0;
-void clear() { states={}; learners={}; identities={}; last_frame.reset(); generation.reset(); last_track.clear(); tick_elapsed=log_elapsed=fresh_elapsed=0; }
+void clear() { states={}; learners={}; identities={}; probed={}; last_frame.reset(); generation.reset(); last_track.clear(); tick_elapsed=log_elapsed=fresh_elapsed=0; }
 void reset_event(const SwoftyEvent*, void*) {clear();}
 void frame(double dt, void*) {
     if(!observe || !std::isfinite(dt)||dt<=0||dt>0.25||!live::available()){clear();return;}
@@ -58,6 +61,8 @@ void frame(double dt, void*) {
         if((!player&&!ai)||(!player&&!include_ai)){reset_car(id);continue;}
         const Identity identity{c->participant,player,ai};
         if(!identities[id]||*identities[id]!=identity){reset_car(id);identities[id]=identity;}
+        if(!probe_ers_fields.get())probed[id]=false;
+        if(probe_ers_fields.get()&&log_now&&!probed[id]){ers::probe_car_ops(*c);probed[id]=true;}
         ers::Sample sample;
         sample.valid=true;sample.active=c->result_status==2&&!live::in_pit(*c)&&(!live::has(*c,SWOFTY_LIVE_HAVE_PIT_LANE)||c->pit_status==0)&&std::isfinite(c->speed)&&c->speed>10;
         // The live snapshot has no independently verified boost/override flag for 2026.
@@ -91,7 +96,7 @@ SWOFTY_ON_LOAD {
     if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
         auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid profiles; using native-only");
     }
-    swofty::log("[adaptive-ers] v0.2.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
+    swofty::log("[adaptive-ers] v0.3.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_START,reset_event)!=swofty::events::Result::ok)
         swofty::log("[adaptive-ers] session-start subscription unavailable");
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_END,reset_event)!=swofty::events::Result::ok)

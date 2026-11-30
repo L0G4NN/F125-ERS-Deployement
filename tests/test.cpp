@@ -8,7 +8,11 @@ int main(){
     auto p=match(*profiles,"test",5000);assert(p&& !match(*profiles,"wrong",5000)&&!match(*profiles,"test",5100));
     assert(!parse_profiles("test 5000 medium 0 0.4 0.1 1\ntest 5000 medium 0.5 1 0.9 1"));
     assert(!parse_profiles("test 5000 medium 0 1 1.5 1"));
-    assert(!parse_profiles("test 5000 overtake 0 1 0 1"));
+    assert(!parse_profiles("test 5000 bogus 0 1 0 1"));
+    auto multi=parse_profiles("test 5000 medium 0 1 0 1\ntest 5000 overtake 0 1 1 2\ntest 5000 none 0 1 1 -3\ntest 5000 hotlap 0 1 1 4\n");
+    assert(multi&&multi->size()==4&&match(*multi,"test",5000,Mode::overtake)->zones[0].net_j==2);
+    assert(match(*multi,"test",5000,Mode::none)->zones[0].net_j==-3);
+    assert(!match(*profiles,"test",5000,Mode::hotlap));
     assert(parse_profiles("# empty\n")->empty());
     State a,b; Settings cfg; Sample s{true,true,false,true,Mode::medium,1,0.1,4000000,4000000,300000,350000,1,0,0.1};
     assert(evaluate(a,s,p,cfg).reason==Reason::no_deficit); // high SOC + low priority never triggers alone
