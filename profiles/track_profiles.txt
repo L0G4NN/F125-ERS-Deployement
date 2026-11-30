@@ -1,0 +1,6 @@
+# No real circuit forecast is calibrated yet. Empty means native-only.
+# TrackKey LengthMetres Mode StartFraction EndFraction Priority ExpectedNetJoules
+# Example (synthetic; deliberately not a real track key):
+# synthetic_test 5000 medium 0.0 0.3 0.2 400000
+# synthetic_test 5000 medium 0.3 0.6 0.9 900000
+# synthetic_test 5000 medium 0.6 1.0 0.6 -300000

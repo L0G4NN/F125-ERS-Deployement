@@ -1,0 +1,11 @@
+/build/
+/build-*/
+/out/
+CMakeUserPresets.json
+*.dll
+*.so
+*.exe
+*.pdb
+*.obj
+*.o
+.vs/

@@ -1,0 +1,69 @@
+#include "controller.hpp"
+#include <swofty/events.hpp>
+#include <swofty/live.hpp>
+#include <swofty/mixin.hpp>
+#include <swofty/storage.hpp>
+#include <cstring>
+
+namespace live=swofty::live;
+SWOFTY_SETTING(bool, observe, true);
+SWOFTY_SETTING(bool, include_ai, true);
+SWOFTY_SETTING(bool, shadow_medium_assumption, false);
+SWOFTY_SETTING(int, reserve_percent, 15);
+SWOFTY_SETTING(int, reduction_percent, 20);
+
+namespace {
+std::vector<ers::Profile> profiles;
+std::array<ers::State,32> states{};
+std::optional<uint64_t> last_frame;
+std::optional<uint32_t> generation;
+std::string last_track;
+double tick_elapsed=0, log_elapsed=0;
+void clear() { states={}; last_frame.reset(); generation.reset(); last_track.clear(); tick_elapsed=log_elapsed=0; }
+void reset_event(const SwoftyEvent*, void*) {clear();}
+void frame(double dt, void*) {
+    if(!observe || !std::isfinite(dt)||dt<=0||dt>0.25||!live::available()){clear();return;}
+    tick_elapsed+=dt;log_elapsed+=dt;
+    if(tick_elapsed<0.1)return;
+    const double step=tick_elapsed;tick_elapsed=0;
+    auto seq=live::frame();auto session=live::session();
+    if(!seq||!session|| (last_frame&&*seq<=*last_frame)){clear();return;}
+    const auto& s=*session;
+    constexpr uint64_t session_bits=SWOFTY_LIVE_SHAVE_TYPE|SWOFTY_LIVE_SHAVE_CARS|SWOFTY_LIVE_SHAVE_TRACK_LENGTH|SWOFTY_LIVE_SHAVE_TRACK_NAME|SWOFTY_LIVE_SHAVE_SAFETY_CAR|SWOFTY_LIVE_SHAVE_RED_FLAG|SWOFTY_LIVE_SHAVE_YELLOW|SWOFTY_LIVE_SHAVE_HUD;
+    if((s.have&session_bits)!=session_bits||s.type<15||s.type>17||!s.hud_visible||s.safety_car!=0||s.red_flag!=0||s.yellow_sectors!=0||s.chequered||!std::isfinite(s.track_length_m)||s.track_length_m<=0){clear();return;}
+    const std::string track(s.track_name,std::find(s.track_name,s.track_name+sizeof s.track_name,'\0'));
+    if(!generation||*generation!=s.generation||last_track!=track){clear();generation=s.generation;last_track=track;swofty::log("[adaptive-ers] observing track=%s length=%.1f; writes disabled",track.c_str(),s.track_length_m);}
+    last_frame=seq;
+    const auto* p=ers::match(profiles,track,s.track_length_m);
+    const bool log_now=log_elapsed>=1.0;if(log_now)log_elapsed=0;
+    // Use vehicle IDs, never UDP slots or classification positions.
+    for(uint32_t id=0;id<states.size();++id){
+        auto c=live::car(id);
+        constexpr uint64_t bits=SWOFTY_LIVE_HAVE_IDENT|SWOFTY_LIVE_HAVE_SPEED|SWOFTY_LIVE_HAVE_PEDALS|SWOFTY_LIVE_HAVE_ERS_STORE|SWOFTY_LIVE_HAVE_ERS_POWER|SWOFTY_LIVE_HAVE_ERS_MODE|SWOFTY_LIVE_HAVE_PROGRESS|SWOFTY_LIVE_HAVE_CLASS|SWOFTY_LIVE_HAVE_PIT;
+        if(!c||c->vehicle!=id||!live::is_racer(*c)||c->ers_class!=1||(c->have&bits)!=bits){states[id]={};continue;}
+        const bool player=live::is_player(*c), ai=(c->flags&SWOFTY_LIVE_CAR_AI_DRIVING)!=0;
+        if((!player&&!ai)||(!player&&!include_ai)){states[id]={};continue;}
+        ers::Sample sample;
+        sample.valid=true;sample.active=c->result_status==2&&!live::in_pit(*c)&&std::isfinite(c->speed)&&c->speed>10;
+        // The live snapshot has no independently verified boost/override flag for 2026.
+        // Opt-in shadow mode is explicitly a hypothetical interpretation, never a write permission.
+        sample.mode_verified=shadow_medium_assumption.get();sample.boost=false;
+        sample.mode=c->ers_mode==1?ers::Mode::medium:ers::Mode::unknown;
+        sample.lap=c->lap;sample.pos=c->lap_m/s.track_length_m;sample.store_j=c->ers_store;sample.capacity_j=c->ers_capacity;
+        sample.deploy_w=c->ers_deploy;sample.max_deploy_w=c->ers_max_deploy;sample.throttle=c->throttle;sample.brake=c->brake;sample.dt=step;
+        const ers::Settings cfg{reserve_percent.get()/100.0,reduction_percent.get()/100.0,0.5};
+        auto d=ers::evaluate(states[id],sample,p,cfg);
+        if(log_now)swofty::log("[adaptive-ers] car=%u player=%d ai=%d lap=%d pos=%.4f raw_mode=%d store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f speed_mps=%.2f throttle=%.2f brake=%.2f reason=%s hypothetical_deficit_j=%.0f hypothetical_reduction_w=%.0f",id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,ers::name(d.reason),d.deficit_j,d.proposed_reduction_w);
+    }
+}
+}
+SWOFTY_ON_LOAD {
+    char buffer[32768];size_t len=0;
+    if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
+        auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid profiles; using native-only");
+    }
+    swofty::log("[adaptive-ers] v0.1.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
+    swofty::events::subscribe(SWOFTY_EVENT_SESSION_START,reset_event);
+    swofty::events::on_frame(frame);
+}
+SWOFTY_ADDON()

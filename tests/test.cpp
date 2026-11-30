@@ -1,0 +1,34 @@
+#include "controller.hpp"
+#include <cassert>
+#include <iostream>
+#include <limits>
+using namespace ers;
+int main(){
+    auto profiles=parse_profiles("test 5000 medium 0 0.5 0.1 1000000\ntest 5000 medium 0.5 1 0.9 1000000\n");assert(profiles&&profiles->size()==1);
+    auto p=match(*profiles,"test",5000);assert(p&& !match(*profiles,"wrong",5000)&&!match(*profiles,"test",5100));
+    assert(!parse_profiles("test 5000 medium 0 0.4 0.1 1\ntest 5000 medium 0.5 1 0.9 1"));
+    assert(!parse_profiles("test 5000 medium 0 1 1.5 1"));
+    assert(!parse_profiles("test 5000 overtake 0 1 0 1"));
+    assert(parse_profiles("# empty\n")->empty());
+    State a,b; Settings cfg; Sample s{true,true,false,true,Mode::medium,1,0.1,4000000,4000000,300000,350000,1,0,0.1};
+    assert(evaluate(a,s,p,cfg).reason==Reason::no_deficit); // high SOC + low priority never triggers alone
+    s.store_j=800000;
+    for(int i=0;i<4;++i) assert(evaluate(a,s,p,cfg).reason==Reason::confirming);
+    auto d=evaluate(a,s,p,cfg);assert(d.reason==Reason::deficit&&d.proposed_reduction_w>0&&d.proposed_reduction_w<=70000);
+    assert(evaluate(b,s,p,cfg).reason==Reason::confirming); // per-car independence
+    s.boost=true;assert(evaluate(a,s,p,cfg).reason==Reason::native_mode);s.boost=false;
+    assert(evaluate(a,s,p,cfg).reason==Reason::confirming); // dwell reset
+    s.mode_verified=false;assert(evaluate(a,s,p,cfg).reason==Reason::native_mode);s.mode_verified=true;
+    s.mode=Mode::overtake;assert(evaluate(a,s,p,cfg).reason==Reason::native_mode);s.mode=Mode::medium;
+    assert(evaluate(a,s,nullptr,cfg).reason==Reason::no_profile);
+    a={};s.pos=0.6;assert(evaluate(a,s,p,cfg).reason==Reason::protected_zone);
+    s.pos=0.2;assert(evaluate(a,s,p,cfg).reason==Reason::invalid); // rewind
+    s.brake=0.2;assert(evaluate(a,s,p,cfg).reason==Reason::protected_zone);s.brake=0;
+    s.active=false;assert(evaluate(a,s,p,cfg).reason==Reason::invalid);s.active=true;
+    s.store_j=std::numeric_limits<double>::quiet_NaN();assert(evaluate(a,s,p,cfg).reason==Reason::invalid);
+    s.store_j=800000;s.dt=0.5;assert(evaluate(a,s,p,cfg).reason==Reason::invalid);
+    // Harvest saturation: early gain cannot be stored beyond battery capacity.
+    Profile q{"test",5000,Mode::medium,{{0,0.5,0.2,-4000000},{0.5,1,0.2,3900000}}};
+    s.dt=0.1;s.pos=0;s.store_j=3500000;assert(evaluate(a,s,&q,cfg).deficit_j>0);
+    std::cout<<"All controller regression assertions passed\n";
+}
