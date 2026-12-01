@@ -57,7 +57,7 @@ int main(){
     assert(wrap && wrap->length_m==150 && wrap->remaining_m==100 && wrap->horizon_s==1);
     road.mean[0]=-200000;
     auto near_full=ers::plan_map(road,0,790000,1e6,.2,.35,.8);
-    assert(near_full && near_full->net_j[0]==-10000);
+    assert(near_full && std::abs(near_full->net_j[0]+10000)<1e-6);
     auto over=ers::plan_map(road,0,850000,1e6,.2,.35,.8);
     assert(over && over->net_j[0]==0 && over->end_store_j[0]==850000);
 }
