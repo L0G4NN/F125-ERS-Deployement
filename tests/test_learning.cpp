@@ -80,4 +80,15 @@ int main(){
     changed.capacity+=100.;
     validation.feed(changed);
     assert(validation.modes[1].count==0);
+    assert(validation.stock_modes[1].count==0);
+
+    Learner controlled;
+    for(int lap=0;lap<=5;++lap){
+        for(int i=0;i<(lap==5?1:100);++i){
+            auto p=point(lap,i);
+            p.controlled=(lap==2 && i==50) || (lap==4 && i==0);
+            if(auto result=controlled.feed(p))assert(result->controlled==(result->lap>=2));
+        }
+    }
+    assert(controlled.modes[1].count==4 && controlled.stock_modes[1].count==1);
 }

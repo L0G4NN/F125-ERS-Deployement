@@ -1,5 +1,7 @@
 # v0.3.0 actuator and per-mode profile design
 
+This document describes the original research prototype. Version 0.7 implements MFD strategies with the named car-ops gear-cell API. The portable lease prototype below remains a separate test model. See the [current implementation](../README.md#what-the-addon-changes).
+
 The portable lease manager is a **simulation/test protocol**, deliberately not linked into the native addon. Its backend contract requires a successful acquisition to own exactly one identity-scoped token and a failed acquisition to have no side effects. A release failure retains the token, locks out all further acquisitions and retries cleanup. Rearm is explicit and requires confirmed restoration. The native core must demonstrate these guarantees before implementing a real backend. A layer that follows a reused index or persists after a reset is NOT an acceptable lease. The manager must be driven for every active car and restore_all must be called on every invalid frame, disable, session boundary and unload; there is no implicit destructor restoration. No live actuation is performed.
 
 Prototype constraints: offline-only, verified binding and boost state, medium mode only, player by default, AI requires separate proof, 10% cap relative to observed deployment, quantized to 1%. These are proposed engineering guardrails, not validated FIA rules. A gear fraction scale is not guaranteed proportional to battery energy or actual wheel torque.

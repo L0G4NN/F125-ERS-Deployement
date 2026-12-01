@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
-  "name": "Adaptive ERS 2026 (Observation Preview)",
-  "version": "0.6.0",
+  "name": "Adaptive ERS 2026",
+  "version": "0.7.0",
   "author": "L0G4NN",
   "kind": [
     "native"
   ],
   "compat": {
-    "game": "f1_25"
+    "game": "f1_25",
+    "launcher": ">=1.10.86"
   },
   "requires": [
     {
@@ -19,18 +20,38 @@
   "experimental_features": [
     "telemetry"
   ],
+  "hud": {
+    "mfd_rows": [
+      {
+        "id": "ers_strategy",
+        "page": "car_settings",
+        "label": "ERS STRATEGY",
+        "values": ["CHARGE", "RACE", "QUALIFY"],
+        "default": 1
+      }
+    ]
+  },
   "options": [
     {
       "id": "observe",
       "type": "toggle",
-      "label": "Observe ERS telemetry",
+      "label": "Enable adaptive ERS and telemetry",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "apply_strategy",
+      "type": "toggle",
+      "label": "Apply ERS strategies",
+      "description": "Scale eligible native deployment for the selected player strategy and included AI. Turn off to record stock laps and compare predictions.",
       "default": true,
       "binds": "native"
     },
     {
       "id": "include_ai",
       "type": "toggle",
-      "label": "Include AI telemetry",
+      "label": "Include AI drivers",
+      "description": "Record opponents and let each AI manage its own strategy when control is enabled.",
       "default": true,
       "binds": "native"
     },
@@ -54,7 +75,7 @@
       "id": "shadow_medium_assumption",
       "type": "toggle",
       "label": "Experimental medium-mode shadow simulation",
-      "description": "Hypothetical only; assumes raw mode 1 is medium and no boost is active. Never writes to the game.",
+      "description": "Log the manual-profile estimate assuming Medium and inactive Boost. The Apply ERS strategies option controls deployment.",
       "default": false,
       "binds": "native"
     },
