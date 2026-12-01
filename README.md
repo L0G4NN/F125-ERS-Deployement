@@ -37,6 +37,12 @@ Windows DLL: obtain the **matching installed Swofty release SDK** (directory con
 
 `shadow_medium_assumption` is off by default. Current SDK docs label raw mode 1 medium but do not establish every 2026 mode or boost state. Turning this option on permits hypothetical model outputs only; it is **not** evidence of a safe binding or a reliable strategy. No live control is possible regardless of this option. The manual medium-mode shadow forecast uses a shared track baseline. The learned SOC fields above use each observed vehicle’s own laps. Proposed watts are not a prediction of actual torque or battery charging.
 
+## Player and AI energy handling
+
+The development branch includes a kinetic ERS reference model in `native/src/energy_flow.hpp`. Its inputs are a signed driver or strategy power request, recoverable power at the motor shaft, battery state, efficiencies and remaining lap allowances. A positive request draws from the battery. A negative request recovers available mechanical energy up to the battery headroom. Both use the same vehicle limits and conversion losses for a human or an AI driver. A new lap carries the battery charge forward and starts fresh lap counters. The test values are synthetic.
+
+This model runs in the test suite. The game still controls both cars in the installable preview. Connecting the model to live driving requires a verified way to honour Boost, apply requests to the intended car and validate the torque and battery response for both drivers. Realistic behaviour must be checked against matched offline player and AI laps.
+
 ## Next implementation gates
 1. Build against the installed SDK and verify raw telemetry for both player and AI against game traces, including 2026 mode and boost transitions, flags, restart and flashback. Capture stock vs older plugin at matched difficulty, setup, weather and fuel; compare speed, lap times, deployment/harvest, SOC and native mode. The previous plugin source was unavailable, so the original cause is not established.
 2. Verify deployment and harvest writers, ownership, invocation order, units, range, lifetime, native fallback and independent Steam/EA build proofs. Swofty documentation explicitly marks these writers and overtake gating unknown. Do not invent offsets or activate unverified writes. Keep boost and player MFD authoritative, AI native attack/defend authoritative.

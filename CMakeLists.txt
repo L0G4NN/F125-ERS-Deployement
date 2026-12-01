@@ -16,6 +16,7 @@ endfunction()
 
 add_ers_test(controller_tests tests/test.cpp)
 add_ers_test(learning_tests tests/test_learning.cpp)
+add_ers_test(energy_flow_tests tests/test_energy_flow.cpp)
 add_ers_test(authority_tests tests/test_authority.cpp)
 
 set(SWOFTY_SDK_INCLUDE "" CACHE PATH "Directory containing swofty_api.h and swofty/")
