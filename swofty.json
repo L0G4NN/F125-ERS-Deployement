@@ -2,18 +2,101 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026 (Observation Preview)",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "author": "L0G4NN",
-  "kind": ["native"],
-  "compat": {"game": "f1_25"},
-  "requires": [{"id":"swofty.core","version":">=0.1.0"}],
-  "experimental_features": ["telemetry"],
-  "options": [
-    {"id":"observe","type":"toggle","label":"Observe ERS telemetry","default":true,"binds":"native"},
-    {"id":"include_ai","type":"toggle","label":"Include AI telemetry","default":true,"binds":"native"},
-    {"id":"shadow_medium_assumption","type":"toggle","label":"Experimental medium-mode shadow simulation","description":"Hypothetical only; assumes raw mode 1 is medium and no boost is active. Never writes to the game.","default":false,"binds":"native"},
-    {"id":"reserve_percent","type":"slider","label":"Shadow SOC reserve (%)","min":0,"max":50,"step":5,"default":15,"binds":"native"},
-    {"id":"reduction_percent","type":"slider","label":"Shadow maximum reduction (%)","min":0,"max":50,"step":5,"default":20,"binds":"native"}
+  "kind": [
+    "native"
   ],
-  "operations":{"native":[{"dll":"native/adaptive_ers.dll","files":["profiles/track_profiles.txt"]}]}
+  "compat": {
+    "game": "f1_25"
+  },
+  "requires": [
+    {
+      "id": "swofty.core",
+      "version": ">=0.1.0"
+    }
+  ],
+  "experimental_features": [
+    "telemetry"
+  ],
+  "options": [
+    {
+      "id": "observe",
+      "type": "toggle",
+      "label": "Observe ERS telemetry",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "include_ai",
+      "type": "toggle",
+      "label": "Include AI telemetry",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "learn_laps",
+      "type": "toggle",
+      "label": "Learn observed lap energy",
+      "description": "Forecast minimum and finish-line battery charge after three complete laps for the same car and raw ERS mode.",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "probe_ers_fields",
+      "type": "toggle",
+      "label": "Probe ERS actuator capability (read only)",
+      "description": "Logs available runtime car-ops version and readable ERS fields. No writes.",
+      "default": false,
+      "binds": "native"
+    },
+    {
+      "id": "shadow_medium_assumption",
+      "type": "toggle",
+      "label": "Experimental medium-mode shadow simulation",
+      "description": "Hypothetical only; assumes raw mode 1 is medium and no boost is active. Never writes to the game.",
+      "default": false,
+      "binds": "native"
+    },
+    {
+      "id": "reserve_percent",
+      "type": "slider",
+      "label": "Minimum planned SOC (%)",
+      "min": 0,
+      "max": 50,
+      "step": 5,
+      "default": 15,
+      "binds": "native"
+    },
+    {
+      "id": "reduction_percent",
+      "type": "slider",
+      "label": "Shadow maximum reduction (%)",
+      "min": 0,
+      "max": 50,
+      "step": 5,
+      "default": 20,
+      "binds": "native"
+    },
+    {
+      "id": "finish_soc_percent",
+      "type": "slider",
+      "label": "Finish-line SOC target (%)",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 30,
+      "binds": "native"
+    }
+  ],
+  "operations": {
+    "native": [
+      {
+        "dll": "native/adaptive_ers.dll",
+        "files": [
+          "profiles/track_profiles.txt"
+        ]
+      }
+    ]
+  }
 }
