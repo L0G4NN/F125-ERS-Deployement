@@ -1,4 +1,4 @@
-# Adaptive ERS 2026 — 0.5.0 development preview
+# Adaptive ERS 2026 — 0.6.0 development preview
 
 Development preview for offline observation. The native game remains the sole ERS authority; there are deliberately no game memory writes, hooks that change physics, VTF edits, AI table edits, or input injection. This keeps existing MFD and AI strategy intact. Do not run the older ERS modifier alongside diagnostic baselines; compare stock first.
 
@@ -27,14 +27,22 @@ From the fourth accepted lap in a mode, its completion row also includes `prior_
 
 ## Automatic deployment and harvest map
 
-With lap learning enabled, three accepted laps for a vehicle and raw mode unlock a 16-section battery plan. Set **Minimum planned SOC** (default 15%) and **Finish-line SOC target** (default 30%) in addon settings. The effective finish target is at least the minimum. The same algorithm runs independently for player and AI.
+With lap learning enabled, three accepted laps for a vehicle and raw mode unlock a 16-section battery plan. Set **Minimum planned SOC** (default 15%) and **Finish-line SOC target** (default 30%) in addon settings. The effective finish target is clamped between the minimum and maximum planned SOC. The same algorithm runs independently for player and AI.
 
-For each section the learner supplies its mean net battery change. The planner allocates deployment in observed net-drain sections and credits recovery in observed net-charge sections up to battery headroom. It scales planned spending across the remaining lap until the projected finish meets the target and limits each section’s spend to charge above the floor. Starting below the floor holds spending until recovery. An unreachable finish target produces zero planned spending and an explicit shortfall. Extra charge allows spending up to the learned baseline.
+For each section the learner supplies its mean net battery change. The planner allocates deployment in observed net-drain sections and credits recovery in observed net-charge sections up to the maximum planned SOC. It scales planned spending across the remaining lap until the projected finish meets the target and limits each section’s spend to charge above the floor. Starting below the floor holds spending until recovery. An unreachable finish target produces zero planned spending and an explicit shortfall. Extra charge allows spending up to the learned baseline.
 
 The loader log prints a whole-lap `[adaptive-ers-map]` row after each qualifying crossing and replans the remaining sections at the regular telemetry log interval. Positive joules mean net deployment, negative joules mean net recovery. A section can contain both braking and acceleration, so a net target describes the change in stored energy across that section. Targets assume the observed mode continues. Section-end setpoints do not guarantee that charge stays above the floor inside a section. The plan is advisory and has no connection to the game's torque or braking controls.
 
+### SOC band and straight length
+
+The default minimum, maximum and finish setpoints are 15%, 80% and 30%. Recovery targets use the observed net charge for each section and stop at the maximum. If the battery is already above the maximum, the planner preserves its actual charge. Deployment draws only on charge above the minimum.
+
+The learner divides the lap into 128 distance cells. A cell counts as straight running when both samples bracketing its midpoint have steering magnitude at most 0.10, throttle at least 90% and brake at most 2%. Adjacent cells meeting that condition on at least two thirds of the accepted laps form an estimated full-throttle stretch. Each vehicle and mode learns its own stretch lengths. Missing steering, an unknown endpoint or a driver who lifts or brakes suppresses the straight advice. The ordinary energy map remains available.
+
+In raw Medium mode on a learned straight the addon estimates seconds remaining from distance divided by current speed. If the straight crosses the timing line, it reports its full length but budgets only to the line, then replans. The spending allowance is the planned positive energy over the remaining stretch plus any spare energy that leaves both the planned minimum and finish target intact, capped by charge above the floor. The advisory wattage is the smaller of this allowance divided by remaining seconds and the car’s reported maximum deployment power multiplied by its position in the SOC band (zero at minimum, one at maximum). This is a battery-energy pacing estimate using a constant-speed approximation. The target, total length and distance remaining appear in the telemetry log.
+
 ## Build and test
-The Windows job in a successful [regression workflow run](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml) provides an installable `Adaptive-ERS-2026-0.5.0-preview` ZIP. Download its artifact and pass the ZIP to `swofty addons install <path-to-zip>`. The archive contains the manifest, tested DLL and circuit profiles.
+The Windows job in a successful [regression workflow run](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml) provides an installable `Adaptive-ERS-2026-0.6.0-preview` ZIP. Download its artifact and pass the ZIP to `swofty addons install <path-to-zip>`. The archive contains the manifest, tested DLL and circuit profiles.
 
 Host tests: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.
 

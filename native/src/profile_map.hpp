@@ -11,15 +11,17 @@ struct ProfileMap {
 };
 
 inline std::optional<ProfileMap> plan_map(const EnergyStats& stats, double pos, double store,
-                                          double capacity, double floor_fraction, double finish_fraction) {
+                                          double capacity, double floor_fraction, double finish_fraction,
+                                          double ceiling_fraction=1.) {
     if(stats.count<minimum_forecast_laps || !std::isfinite(pos) || pos<0 || pos>=1 ||
        !std::isfinite(capacity) || capacity<=0 || !std::isfinite(store) || store<0 || store>capacity ||
        !std::isfinite(floor_fraction) || floor_fraction<0 || floor_fraction>1 ||
+       !std::isfinite(ceiling_fraction) || ceiling_fraction<=floor_fraction || ceiling_fraction>1 ||
        !std::isfinite(finish_fraction) || finish_fraction<0 || finish_fraction>1)return {};
     const double position=pos*bins;
     const auto current=static_cast<unsigned>(position);
     const double floor_j=floor_fraction*capacity;
-    const double finish_j=std::max(floor_fraction,finish_fraction)*capacity;
+    const double finish_j=std::clamp(finish_fraction,floor_fraction,ceiling_fraction)*capacity;
     std::array<double,bins> opportunity{};
     for(unsigned i=current;i<bins;++i){
         if(!std::isfinite(stats.mean[i]))return {};
@@ -33,7 +35,7 @@ inline std::optional<ProfileMap> plan_map(const EnergyStats& stats, double pos, 
         for(unsigned i=current;i<bins;++i){
             const double energy=opportunity[i]>=0
                 ? std::min(opportunity[i]*deploy_fraction,std::max(0.,charge-floor_j))
-                : -std::min(-opportunity[i],capacity-charge);
+                : -std::min(-opportunity[i],std::max(0.,ceiling_fraction*capacity-charge));
             charge-=energy;
             if(record){
                 map.net_j[i]=energy;

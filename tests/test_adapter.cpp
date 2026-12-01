@@ -36,10 +36,12 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     if(id != player_id) return SWOFTY_ASSET_UNAVAILABLE;
     out->vehicle = id;
     out->have = SWOFTY_LIVE_HAVE_IDENT | SWOFTY_LIVE_HAVE_SPEED | SWOFTY_LIVE_HAVE_PEDALS |
-        SWOFTY_LIVE_HAVE_ERS_STORE | SWOFTY_LIVE_HAVE_ERS_POWER | SWOFTY_LIVE_HAVE_ERS_MODE |
+        SWOFTY_LIVE_HAVE_ERS_STORE | SWOFTY_LIVE_HAVE_ERS_POWER | SWOFTY_LIVE_HAVE_ERS_MODE | SWOFTY_LIVE_HAVE_STEER |
         SWOFTY_LIVE_HAVE_PROGRESS | SWOFTY_LIVE_HAVE_CLASS | SWOFTY_LIVE_HAVE_PIT;
     out->flags = SWOFTY_LIVE_CAR_RACER | SWOFTY_LIVE_CAR_PLAYER |
         (ai_driving ? SWOFTY_LIVE_CAR_AI_DRIVING : 0);
+    out->throttle = 1.f;
+    out->steer = percent>=60 ? 0.f : 0.5f;
     out->ers_class = 1;
     out->lap = lap_number;
     out->lap_m = (track_length_m/100.f)*percent;
@@ -154,6 +156,7 @@ int main() {
     }
     assert(last_map_row.find("net_target_j=")!=std::string::npos);
     assert(last_map_row.find("end_soc_pct=")!=std::string::npos);
+    assert(last_player_row.find("advisory_deploy_w=")!=std::string::npos);
     assert(last_player_row.find("map_section=16")!=std::string::npos);
     assert(last_energy_row.find("prior_finish_error_j=0")!=std::string::npos);
     raw_mode=2;
