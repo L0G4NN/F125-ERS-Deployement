@@ -1,5 +1,5 @@
 #include "controller.hpp"
-#include "learner.hpp"
+#include "profile_map.hpp"
 #include "capability_probe.hpp"
 #include <swofty/events.hpp>
 #include <swofty/live.hpp>
@@ -15,6 +15,7 @@ SWOFTY_SETTING(bool, learn_laps, true);
 SWOFTY_SETTING(bool, probe_ers_fields, false);
 SWOFTY_SETTING(bool, shadow_medium_assumption, false);
 SWOFTY_SETTING(int, reserve_percent, 15);
+SWOFTY_SETTING(int, finish_soc_percent, 30);
 SWOFTY_SETTING(int, reduction_percent, 20);
 
 namespace {
@@ -100,6 +101,7 @@ void frame(double dt, void*) {
     const bool shadow_now=shadow_medium_assumption.get();
     const auto* p=shadow_now?ers::match(profiles,last_track,s.track_length_m):nullptr;
     const ers::Settings cfg{reserve_percent.get()/100.0,reduction_percent.get()/100.0,0.5};
+    const double finish_fraction=finish_soc_percent.get()/100.;
     const bool log_now=log_elapsed>=1.0;if(log_now)log_elapsed=0;
     // Use vehicle IDs, never UDP slots or classification positions.
     for(uint32_t id=0;id<states.size();++id){
@@ -135,15 +137,33 @@ void frame(double dt, void*) {
             for(unsigned i=0;i<ers::bins;++i){if(i)row<<',';row<<stats.sd(i);}
             if(lap->finish_error_j)row<<" prior_finish_error_j="<<*lap->finish_error_j;
             swofty::log("%s",row.str().c_str());
+            // Use the observed charge at the crossing for the whole-lap plan.
+            if(auto map=ers::plan_map(stats,0,lap->finish_store_j,sample.capacity_j,cfg.reserve,finish_fraction)){
+                std::ostringstream output;
+                output<<"[adaptive-ers-map] track="<<last_track<<" car="<<id<<" lap="<<sample.lap
+                      <<" raw_mode="<<lap->raw_mode<<" net_target_j=";
+                for(unsigned i=0;i<ers::bins;++i){if(i)output<<',';output<<map->net_j[i];}
+                output<<" end_soc_pct=";
+                for(unsigned i=0;i<ers::bins;++i){if(i)output<<',';output<<100.*map->end_store_j[i]/sample.capacity_j;}
+                output<<" finish_shortfall_j="<<map->finish_shortfall_j;
+                swofty::log("%s",output.str().c_str());
+            }
         }
         if(!log_now)continue;
-        char forecast_fields[128]{};
+        char forecast_fields[320]{};
         if(learn_now && d.reason!=ers::Reason::invalid && c->ers_mode>=0 && c->ers_mode<4){
             const auto& stats=learners[id].modes[c->ers_mode];
             if(auto estimate=stats.forecast(sample.pos,sample.store_j,sample.capacity_j)){
                 std::snprintf(forecast_fields,sizeof forecast_fields,
                     " learned_laps=%u minimum_soc_pct=%.2f finish_soc_pct=%.2f",stats.count,
                     100.*estimate->minimum_j/sample.capacity_j,100.*estimate->finish_j/sample.capacity_j);
+                if(auto map=ers::plan_map(stats,sample.pos,sample.store_j,sample.capacity_j,cfg.reserve,finish_fraction)){
+                    const size_t used=std::char_traits<char>::length(forecast_fields);
+                    std::snprintf(forecast_fields+used,sizeof forecast_fields-used,
+                        " map_section=%u remaining_net_target_j=%.0f section_end_target_soc_pct=%.2f plan_finish_shortfall_j=%.0f",
+                        map->current+1,map->net_j[map->current],100.*map->end_store_j[map->current]/sample.capacity_j,
+                        map->finish_shortfall_j);
+                }
             }
         }
         swofty::log("[adaptive-ers] car=%u player=%d ai=%d lap=%d pos=%.4f raw_mode=%d store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f speed_mps=%.2f throttle=%.2f brake=%.2f reason=%s hypothetical_deficit_j=%.0f hypothetical_reduction_w=%.0f%s",id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,ers::name(d.reason),d.deficit_j,d.proposed_reduction_w,forecast_fields);
@@ -155,7 +175,7 @@ SWOFTY_ON_LOAD {
     if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
         auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid profiles; using native-only");
     }
-    swofty::log("[adaptive-ers] v0.4.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
+    swofty::log("[adaptive-ers] v0.5.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_START,reset_event)!=swofty::events::Result::ok)
         swofty::log("[adaptive-ers] session-start subscription unavailable");
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_END,reset_event)!=swofty::events::Result::ok)

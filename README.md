@@ -1,4 +1,4 @@
-# Adaptive ERS 2026 — 0.4.0 development preview
+# Adaptive ERS 2026 — 0.5.0 development preview
 
 Development preview for offline observation. The native game remains the sole ERS authority; there are deliberately no game memory writes, hooks that change physics, VTF edits, AI table edits, or input injection. This keeps existing MFD and AI strategy intact. Do not run the older ERS modifier alongside diagnostic baselines; compare stock first.
 
@@ -25,8 +25,16 @@ Both percentages use the current battery charge and assume the car stays in its 
 
 From the fourth accepted lap in a mode, its completion row also includes `prior_finish_error_j`. This compares the model trained on earlier laps with the measured finish charge before adding the completed lap to the model. A value of `+50000` J means the forecast was 50 kJ too high. A battery capacity change beyond 1 J clears that vehicle’s history. A new session, track name or track length change beyond 2 m clears all vehicle histories. Forecast accuracy across different pace, weather and strategy still needs offline game traces.
 
+## Automatic deployment and harvest map
+
+With lap learning enabled, three accepted laps for a vehicle and raw mode unlock a 16-section battery plan. Set **Minimum planned SOC** (default 15%) and **Finish-line SOC target** (default 30%) in addon settings. The effective finish target is at least the minimum. The same algorithm runs independently for player and AI.
+
+For each section the learner supplies its mean net battery change. The planner allocates deployment in observed net-drain sections and credits recovery in observed net-charge sections up to battery headroom. It scales planned spending across the remaining lap until the projected finish meets the target and limits each section’s spend to charge above the floor. Starting below the floor holds spending until recovery. An unreachable finish target produces zero planned spending and an explicit shortfall. Extra charge allows spending up to the learned baseline.
+
+The loader log prints a whole-lap `[adaptive-ers-map]` row after each qualifying crossing and replans the remaining sections at the regular telemetry log interval. Positive joules mean net deployment, negative joules mean net recovery. A section can contain both braking and acceleration, so a net target describes the change in stored energy across that section. Targets assume the observed mode continues. Section-end setpoints do not guarantee that charge stays above the floor inside a section. The plan is advisory and has no connection to the game's torque or braking controls.
+
 ## Build and test
-The Windows job in a successful [regression workflow run](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml) provides an installable `Adaptive-ERS-2026-0.4.0-preview` ZIP. Download its artifact and pass the ZIP to `swofty addons install <path-to-zip>`. The archive contains the manifest, tested DLL and circuit profiles.
+The Windows job in a successful [regression workflow run](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml) provides an installable `Adaptive-ERS-2026-0.5.0-preview` ZIP. Download its artifact and pass the ZIP to `swofty addons install <path-to-zip>`. The archive contains the manifest, tested DLL and circuit profiles.
 
 Host tests: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.
 

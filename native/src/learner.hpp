@@ -11,6 +11,7 @@ struct EnergyPoint { int lap, raw_mode; double fraction, joules, capacity, dt; }
 struct LapEnergy {
     int lap, raw_mode;
     std::array<double,bins> net_j{};
+    double finish_store_j{};
     std::optional<double> finish_error_j{}; // prior model's prediction minus this lap's observed finish
 };
 struct EnergyForecast { double minimum_j, finish_j; };
@@ -75,6 +76,7 @@ public:
             if(next==bins+1){
                 LapEnergy lap{a.lap,a.raw_mode};
                 for(unsigned i=0;i<bins;++i)lap.net_j[i]=boundary[i]-boundary[i+1];
+                lap.finish_store_j=boundary.back();
                 auto& stats=modes[a.raw_mode];
                 if(auto prior=stats.forecast(0,boundary.front(),start_capacity))
                     lap.finish_error_j=prior->finish_j-boundary.back();

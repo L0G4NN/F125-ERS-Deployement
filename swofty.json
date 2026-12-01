@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026 (Observation Preview)",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -61,7 +61,7 @@
     {
       "id": "reserve_percent",
       "type": "slider",
-      "label": "Shadow SOC reserve (%)",
+      "label": "Minimum planned SOC (%)",
       "min": 0,
       "max": 50,
       "step": 5,
@@ -76,6 +76,16 @@
       "max": 50,
       "step": 5,
       "default": 20,
+      "binds": "native"
+    },
+    {
+      "id": "finish_soc_percent",
+      "type": "slider",
+      "label": "Finish-line SOC target (%)",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 30,
       "binds": "native"
     }
   ],

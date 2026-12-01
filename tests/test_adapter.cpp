@@ -14,7 +14,7 @@ unsigned session_reads = 0, car_reads = 0, player_rows = 0;
 bool include_ai = true, ai_driving = false, coherent = true, learning = true;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
-std::string last_player_row, last_energy_row;
+std::string last_player_row, last_energy_row, last_map_row;
 SwoftyFrameFn tick = nullptr;
 SwoftyEventFn session_end = nullptr;
 void (*load_addon)() = nullptr;
@@ -62,6 +62,7 @@ void capture_log(const char* format, ...) {
         ++player_rows;
         last_player_row=line;
     }
+    if(std::strstr(line,"[adaptive-ers-map]"))last_map_row=line;
     if(std::strstr(line,"[adaptive-ers-energy]"))last_energy_row=line;
 }
 
@@ -151,6 +152,9 @@ int main() {
             assert(last_player_row.find(expected)!=std::string::npos);
         }
     }
+    assert(last_map_row.find("net_target_j=")!=std::string::npos);
+    assert(last_map_row.find("end_soc_pct=")!=std::string::npos);
+    assert(last_player_row.find("map_section=16")!=std::string::npos);
     assert(last_energy_row.find("prior_finish_error_j=0")!=std::string::npos);
     raw_mode=2;
     ++lap_number;
