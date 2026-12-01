@@ -6,6 +6,9 @@ int main() {
     using ers::QualifyingPhase;
     using ers::StrategyMode;
     using ers::StrategySession;
+    const auto equal_joules=[](double measured,double expected) {
+        return std::abs(measured-expected)<1e-6;
+    };
 
     assert(ers::strategy_mode(0)==StrategyMode::charge);
     assert(ers::strategy_mode(1)==StrategyMode::race);
@@ -102,7 +105,7 @@ int main() {
     const auto short_straight=plan(StrategyMode::race,nullptr,&road);
     assert(!short_straight.map && short_straight.straight);
     assert(short_straight.straight->length_m==400);
-    assert(short_straight.straight->budget_j==800000);
+    assert(equal_joules(short_straight.straight->budget_j,800000));
     for(unsigned i=0;i<40;++i)road.straight_votes[i]=2;
     const auto long_straight=plan(StrategyMode::race,nullptr,&road);
     assert(long_straight.straight && long_straight.straight->length_m==2000);
@@ -120,18 +123,18 @@ int main() {
     in.position=8./128;
     const auto early=plan(StrategyMode::race,nullptr,&split_road);
     const auto early_quali=plan(StrategyMode::qualify,nullptr,&split_road);
-    assert(early.straight && early.straight->length_m==400 && early.straight->budget_j==400000);
-    assert(early_quali.straight && early_quali.straight->budget_j==700000);
+    assert(early.straight && early.straight->length_m==400 && equal_joules(early.straight->budget_j,400000));
+    assert(early_quali.straight && equal_joules(early_quali.straight->budget_j,700000));
     in.position=12./128;
     in.store_j-=early.straight->budget_j/2;
     const auto halfway=plan(StrategyMode::race,nullptr,&split_road);
-    assert(halfway.straight && halfway.straight->budget_j==200000);
+    assert(halfway.straight && equal_joules(halfway.straight->budget_j,200000));
     in.position=120./128;
     in.store_j-=halfway.straight->budget_j;
     const auto late=plan(StrategyMode::race,nullptr,&split_road);
     assert(late.straight && late.straight->length_m==600 && late.straight->horizon_s==5);
-    assert(late.straight->budget_j==400000);
-    assert(early.straight->budget_j+late.straight->budget_j==short_straight.straight->budget_j);
+    assert(equal_joules(late.straight->budget_j,400000));
+    assert(equal_joules(early.straight->budget_j+late.straight->budget_j,short_straight.straight->budget_j));
     in.position=0.02;
 
     ers::EnergyStats model;
