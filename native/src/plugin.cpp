@@ -5,6 +5,7 @@
 #include <swofty/live.hpp>
 #include <swofty/mixin.hpp>
 #include <swofty/storage.hpp>
+#include <cstdio>
 #include <string_view>
 
 namespace live=swofty::live;
@@ -30,6 +31,7 @@ void reset_car(uint32_t id) {
 std::optional<uint64_t> last_frame;
 std::optional<uint32_t> generation;
 std::string last_track;
+double last_track_length_m=0;
 double tick_elapsed=0, log_elapsed=0, fresh_elapsed=0;
 constexpr double poll_interval=0.1;
 void clear() {
@@ -84,11 +86,12 @@ void frame(double dt, void*) {
         for(uint32_t id=0;id<cars.size();++id)cars[id]=live::car(id);
     }
     if(live::frame()!=seq){clear();return;}
-    if(!generation||*generation!=s.generation||last_track!=track){
+    if(!generation||*generation!=s.generation||last_track!=track||std::abs(s.track_length_m-last_track_length_m)>2.){
         clear();
         tick_elapsed=remainder;
         generation=s.generation;
         last_track=track;
+        last_track_length_m=s.track_length_m;
         swofty::log("[adaptive-ers] observing track=%s length=%.1f; writes disabled",last_track.c_str(),s.track_length_m);
     }
     last_frame=seq;
@@ -130,9 +133,20 @@ void frame(double dt, void*) {
             for(unsigned i=0;i<ers::bins;++i){if(i)row<<',';row<<stats.mean[i];}
             row<<" sd_j=";
             for(unsigned i=0;i<ers::bins;++i){if(i)row<<',';row<<stats.sd(i);}
+            if(lap->finish_error_j)row<<" prior_finish_error_j="<<*lap->finish_error_j;
             swofty::log("%s",row.str().c_str());
         }
-        if(log_now)swofty::log("[adaptive-ers] car=%u player=%d ai=%d lap=%d pos=%.4f raw_mode=%d store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f speed_mps=%.2f throttle=%.2f brake=%.2f reason=%s hypothetical_deficit_j=%.0f hypothetical_reduction_w=%.0f",id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,ers::name(d.reason),d.deficit_j,d.proposed_reduction_w);
+        if(!log_now)continue;
+        char forecast_fields[128]{};
+        if(learn_now && d.reason!=ers::Reason::invalid && c->ers_mode>=0 && c->ers_mode<4){
+            const auto& stats=learners[id].modes[c->ers_mode];
+            if(auto estimate=stats.forecast(sample.pos,sample.store_j,sample.capacity_j)){
+                std::snprintf(forecast_fields,sizeof forecast_fields,
+                    " learned_laps=%u minimum_soc_pct=%.2f finish_soc_pct=%.2f",stats.count,
+                    100.*estimate->minimum_j/sample.capacity_j,100.*estimate->finish_j/sample.capacity_j);
+            }
+        }
+        swofty::log("[adaptive-ers] car=%u player=%d ai=%d lap=%d pos=%.4f raw_mode=%d store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f speed_mps=%.2f throttle=%.2f brake=%.2f reason=%s hypothetical_deficit_j=%.0f hypothetical_reduction_w=%.0f%s",id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,ers::name(d.reason),d.deficit_j,d.proposed_reduction_w,forecast_fields);
     }
 }
 }
@@ -141,7 +155,7 @@ SWOFTY_ON_LOAD {
     if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
         auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid profiles; using native-only");
     }
-    swofty::log("[adaptive-ers] v0.3.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
+    swofty::log("[adaptive-ers] v0.4.0-dev observation only; %zu configured profiles; no game writes",profiles.size());
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_START,reset_event)!=swofty::events::Result::ok)
         swofty::log("[adaptive-ers] session-start subscription unavailable");
     if(swofty::events::subscribe(SWOFTY_EVENT_SESSION_END,reset_event)!=swofty::events::Result::ok)

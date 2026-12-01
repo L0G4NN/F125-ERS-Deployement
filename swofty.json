@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026 (Observation Preview)",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -38,7 +38,7 @@
       "id": "learn_laps",
       "type": "toggle",
       "label": "Learn observed lap energy",
-      "description": "Read-only per-car and raw-mode diagnostics. No automatic deployment control.",
+      "description": "Forecast minimum and finish-line battery charge after three complete laps for the same car and raw ERS mode.",
       "default": true,
       "binds": "native"
     },

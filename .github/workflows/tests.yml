@@ -29,3 +29,20 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Stage tested Windows addon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $manifest = Get-Content swofty.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Path package/native | Out-Null
+          Copy-Item swofty.json package/
+          Copy-Item profiles package/ -Recurse
+          Copy-Item build/Release/adaptive_ers.dll package/native/
+          "addon_version=$($manifest.version)" >> $env:GITHUB_ENV
+      - name: Upload installable preview ZIP
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Adaptive-ERS-2026-${{ env.addon_version }}-preview
+          path: package/
+          if-no-files-found: error
