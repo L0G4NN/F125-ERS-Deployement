@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**Development specification:** [Adaptive ERS 2026 — consolidated specification, Revision 2.0](docs/SPECIFICATION.md) (2 December 2026). Current dev implementation, historical decisions, requirements, verification and release gates.
+**Development specification:** [Adaptive ERS 2026 — consolidated specification, Revision 2.1](docs/SPECIFICATION.md) (2 December 2026). Current dev implementation, historical decisions, requirements, verification and release gates.
 
 Version 0.7.0 adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD. Use the normal MFD left/right controls to select a strategy for your car. Race is the default. The addon runs in offline races, sprints and qualifying sessions for cars reporting a 2026 ERS.
 
@@ -30,6 +30,14 @@ Braking, lifting below half throttle, entering the pits, a caution, pausing, end
 **Enable adaptive ERS and telemetry** is the master switch. Turn off **Apply ERS strategies** to record stock laps and compare the strategy estimates. **Include AI drivers** controls opponents independently. A missing MFD row leaves the player on native deployment. If the game build lacks the required car operations the addon can still observe and log.
 
 In `swofty/loader.log`, per-car records include the strategy, finish target, requested scale, layer status and confirmed applied scale. `active` means the core returned the scaled gear value. `cleanup_pending` means restoration is still being checked and the displayed scale is unknown. The energy and map records show observed net joules and projected section-end SOC. Optional manual track profiles, the shadow reduction calculation and the field probe provide diagnostics.
+
+## Capture a clipping or AI pace comparison
+
+1. In an offline session, enable **Record controller-rate ERS trace**. Leave **Trace vehicle ID** at **-1** for your car. For an opponent, enable **Include AI drivers** and select the vehicle's `car` ID from the normal status log. An ID identifies a vehicle slot within that session.
+2. For a stock run, turn off **Apply ERS strategies** before starting the capture. For the comparison, repeat with it on, matching circuit, setup, fuel, tyres, weather, AI difficulty and native ERS mode. On Bahrain, compare the same lap distance from the final corner to Turn 1. Record when you press Boost separately.
+3. Filter `swofty/loader.log` for `[adaptive-ers-trace]`. Each accepted poll for the selected car writes one row, nominally 10 Hz. Capture stops at 6,000 rows (about ten minutes at 10 Hz). For another capture, leave the toggle off for at least one controller poll with observation enabled, then turn it on again.
+
+Align runs by lap and `dist_m`. The snapshot records actual deployment and recovery **before** the controller processes that sample. `prior_scale` is the addon's last known scale for the slot on entry to the decision. `requested_scale` is the planner's estimate, including in stock runs. `layer` and `applied_scale` describe the result for subsequent physics updates. A `cleanup_pending` scale or unavailable request is reported as NaN. `budget`, `corner_adjusted` and `reserve_limited` explain how the planner chose the request. A power drop with native scale still needs comparison with the stock run. Paused, stale or rejected snapshots produce gaps. Use `seq`, monotonic wall time `t_s`, session generation and participant ID to spot discontinuities.
 
 ## Install and build
 

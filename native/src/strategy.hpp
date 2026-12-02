@@ -83,6 +83,8 @@ struct StrategyPlan {
     double soc{}, scale{1};
     std::optional<ProfileMap> map;
     std::optional<StraightPlan> straight;
+    const char* budget_source = "soc_taper";
+    bool corner_adjusted{}, reserve_limited{};
 };
 
 // Once the current straight is validated, split charge over known straight distance to
@@ -146,7 +148,9 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         return std::min(1.,spendable_j/in.step_s/in.native_max_deploy_w);
     };
     if(in.mode==StrategyMode::charge) {
+        plan.budget_source="charge_target";
         plan.scale=step_scale(maximum);
+        plan.reserve_limited=plan.scale<1;
         return plan;
     }
 
@@ -159,11 +163,13 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
     double target=fallback;
     double reserve=finish;
     if(plan.straight) {
+        plan.budget_source="straight_budget";
         target=plan.straight->target_w/in.native_max_deploy_w;
         if(plan.map && section+1<bins)reserve=minimum;
     } else if(plan.map) {
         const double observed=baseline->mean[section]*(section+1-in.position*bins);
         if(observed>0) {
+            plan.budget_source="section_budget";
             const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
             target=std::min(band,plan.map->net_j[section]/observed);
             if(section+1<bins)reserve=minimum;
@@ -173,9 +179,13 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         // Keep corner-exit assist when the battery is full. Steering by itself
         // should not cause an abrupt power reduction on a well-charged car.
         const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
-        target*=corner_scale+(1.-corner_scale)*band;
+        const double factor=corner_scale+(1.-corner_scale)*band;
+        plan.corner_adjusted=target>0 && factor<1;
+        target*=factor;
     }
-    plan.scale=std::min(target,step_scale(reserve));
+    const double cap=step_scale(reserve);
+    plan.reserve_limited=cap<target;
+    plan.scale=std::min(target,cap);
     return plan;
 }
 }

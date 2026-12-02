@@ -1,6 +1,7 @@
 #include "strategy.hpp"
 #include <cassert>
 #include <limits>
+#include <string_view>
 
 int main() {
     using ers::QualifyingPhase;
@@ -60,11 +61,13 @@ int main() {
     };
     const auto first_lap=plan(StrategyMode::race);
     const auto qualifying_lap=plan(StrategyMode::qualify);
+    assert(std::string_view(first_lap.budget_source)=="soc_taper" && !first_lap.corner_adjusted);
     assert(!first_lap.map && !first_lap.straight);
     assert(std::abs(first_lap.scale-0.8)<1e-9);
     assert(qualifying_lap.scale==1 && qualifying_lap.scale>first_lap.scale);
     assert(plan(StrategyMode::charge).scale==0);
     in.throttle=0.8;
+    assert(plan(StrategyMode::race).corner_adjusted);
     assert(plan(StrategyMode::race).scale<first_lap.scale);
     assert(plan(StrategyMode::qualify).scale<qualifying_lap.scale);
     in.throttle=1;
@@ -109,6 +112,7 @@ int main() {
     for(unsigned i=0;i<40;++i)road.straight_votes[i]=2;
     const auto long_straight=plan(StrategyMode::race,nullptr,&road);
     assert(long_straight.straight && long_straight.straight->length_m==2000);
+    assert(std::string_view(long_straight.budget_source)=="straight_budget");
     assert(long_straight.scale<short_straight.scale);
     in.throttle=0.89;
     assert(!plan(StrategyMode::race,nullptr,&road).straight);
@@ -148,11 +152,16 @@ int main() {
     assert(with_model.map->end_store_j.back()>=1.2e6);
     in.store_j=540000;
     assert(plan(StrategyMode::race,&model,&road).scale==0);
+    in.store_j=2e6;
+    assert(std::string_view(plan(StrategyMode::race,&model).budget_source)=="section_budget");
 
     in.position=0.99;
     in.store_j=1.2e6;
     model.mean.back()=100000;
     assert(plan(StrategyMode::race,&model,&road).scale==0);
+    in.store_j=2e6;
+    in.native_max_deploy_w=20e6; // The step can consume more than the 0.8 MJ above target.
+    assert(plan(StrategyMode::race).reserve_limited);
     in.store_j=std::numeric_limits<double>::quiet_NaN();
     assert(!ers::plan_strategy(in,&model,&road));
     in.store_j=1.2e6;

@@ -29,6 +29,10 @@ uint8_t player_pit = 0;
 uint8_t session_type = 15, safety_car = 0, red_flag = 0, yellow_sectors = 0;
 std::optional<uint8_t> ai_phase;
 float ai_store = 2e6f;
+bool trace_enabled = false;
+int trace_vehicle = -1;
+unsigned trace_rows = 0;
+std::string last_trace;
 std::string last_player_row, last_energy_row, last_map_row;
 SwoftyFrameFn tick = nullptr;
 std::map<std::string, SwoftyEventFn> event_callbacks;
@@ -157,6 +161,10 @@ void capture_log(const char* format, ...) {
     va_start(args,format);
     std::vsnprintf(line,sizeof line,format,args);
     va_end(args);
+    if(std::strstr(line,"[adaptive-ers-trace]")){
+        ++trace_rows;
+        last_trace=line;
+    }
     unsigned id = 0;
     if(std::sscanf(line,"[adaptive-ers] car=%u ",&id) == 1 && id == player_id){
         ++player_rows;
@@ -343,6 +351,59 @@ void test_qualifying_controls() {
     assert(ai_cells.mode[3] == ai_stock && tokens.empty());
     fire(SWOFTY_EVENT_SESSION_END);
 }
+
+void test_trace() {
+    assert(trace_rows==0);
+    const auto has=[](const char* field){ return last_trace.find(field)!=std::string::npos; };
+    include_ai=ai_present=true;
+    learning=false;
+    session_type=15;
+    raw_mode=1;
+    player_store=2e6f;
+    mfd_present=true;
+    mfd_index=0;
+    strategy_enabled=false;
+    trace_enabled=true;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(2);
+    assert(trace_rows==2 && has("row=2 ") && has("car=12 participant=32 player=1"));
+    assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
+    assert(has("layer=native applied_scale=1.00") && tokens.empty());
+    tick(0.1,nullptr);
+    assert(trace_rows==2); // Duplicate sequence.
+    coherent=false;
+    advance(1);
+    coherent=true;
+    assert(trace_rows==2);
+
+    strategy_enabled=true;
+    advance(1);
+    assert(has("prior_scale=1.00 layer=active applied_scale=0.00"));
+    raw_mode=2;
+    advance(1);
+    assert(has("raw_mode=2") && has("budget=none") && has("prior_scale=0.00 layer=native applied_scale=1.00"));
+
+    trace_vehicle=ai_id;
+    strategy_enabled=false;
+    advance(1);
+    assert(trace_rows==5 && has("car=5 participant=25 player=0 ai=1"));
+    include_ai=false;
+    advance(1);
+    assert(trace_rows==5);
+    trace_vehicle=-1;
+    advance(6000);
+    assert(trace_rows==6000 && has("row=6000 "));
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(2);
+    assert(trace_rows==6000);
+    trace_enabled=false;
+    advance(1);
+    trace_enabled=true;
+    advance(1);
+    assert(trace_rows==6001 && has("row=1 t_s=0.000"));
+    fire(SWOFTY_EVENT_SESSION_END);
+}
+
 }
 
 int main() {
@@ -384,6 +445,8 @@ int main() {
         if(std::strcmp(id,"include_ai")==0) out->toggle=include_ai;
         else if(std::strcmp(id,"learn_laps")==0) out->toggle=learning;
         else if(std::strcmp(id,"apply_strategy")==0) out->toggle=strategy_enabled;
+        else if(std::strcmp(id,"trace_enabled")==0) out->toggle=trace_enabled;
+        else if(std::strcmp(id,"trace_vehicle")==0) out->slider=trace_vehicle;
         else if(std::strcmp(id,"observe")==0) out->toggle=observe;
         else return 0;
         return 1;
@@ -472,6 +535,7 @@ int main() {
     test_race_controls();
     test_ai_race_controls();
     test_qualifying_controls();
+    test_trace();
     swofty::detail::set_car_ops_table(nullptr);
     swofty::hud::mfd::detail::set_table(nullptr);
 }

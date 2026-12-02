@@ -64,6 +64,25 @@
       "binds": "native"
     },
     {
+      "id": "trace_enabled",
+      "type": "toggle",
+      "label": "Record controller-rate ERS trace",
+      "description": "Write up to 6000 samples from one vehicle to loader.log. Toggle off and on between captures.",
+      "default": false,
+      "binds": "native"
+    },
+    {
+      "id": "trace_vehicle",
+      "type": "slider",
+      "label": "Trace vehicle ID (-1 for player)",
+      "description": "For an opponent, enable Include AI drivers and use its car ID from loader.log.",
+      "min": -1,
+      "max": 31,
+      "step": 1,
+      "default": -1,
+      "binds": "native"
+    },
+    {
       "id": "probe_ers_fields",
       "type": "toggle",
       "label": "Probe ERS actuator capability (read only)",

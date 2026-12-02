@@ -2,16 +2,16 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.0 |
+| Revision | 2.1 |
 | Updated | 2 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development baseline | v0.7.0, dev @ 8d3ac76a62c5d78d23bfa7575eef63d57b1b7210 |
+| Strategy baseline | v0.7.0, dev @ 8d3ac76a62c5d78d23bfa7575eef63d57b1b7210 |
 | Main baseline | v0.5.0, main @ 4d31121a0f8a32b5b1a7d063a35441b04a81d048 |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
-**Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. This specification records rather than changes runtime behaviour.
+**Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.1 adds controller-rate trace capture to the v0.7.0 strategy baseline.
 
 ## 1. Objective and non-goals
 
@@ -89,6 +89,8 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 | apply_strategy | true | Enables live eligible deployment layer; off records stock relative to this addon |
 | include_ai | true | Observe/control eligible AI independently |
 | learn_laps | true | Per-car observed/stock learning |
+| trace_enabled | false | Capture up to 6,000 accepted controller samples for one vehicle in loader.log. Toggle off for a poll and on to rearm. |
+| trace_vehicle | -1 | Follow the player (-1) or select a vehicle slot (0–31). Opponent capture requires include_ai. |
 | probe_ers_fields | false | Read-only capability diagnostics |
 | shadow_medium_assumption | false | Legacy hypothetical manual Medium model; assumes no boost, does not grant write permission |
 | reserve_percent | 15 | Minimum planned SOC (0–50, step 5) |
@@ -145,7 +147,7 @@ The current algorithm intentionally tapers during long straights and can lower c
 
 IMPLEMENTED: loader.log records car/role, lap and distance fraction, raw mode, store/capacity J, deploy/harvest W, max W, speed, throttle/brake, strategy/finish target, plan source (native/current_soc/straight_geometry/stock_laps), requested scale, layer status, applied scale, legacy shadow reason and forecast fields. Completed lap energy/map records include net_j, means, sample deviations, observed/predicted finish error where available, section targets and projected SOC; probe logs return codes and signed medium gear cell counts. active means scaled cell readback, not measured power. cleanup_pending means unknown scale/restore incomplete. Map diagnostic may use all observed laps; actual strategy forecast uses stock baseline.
 
-REQUIRED: add opt-in bounded high-resolution trace (at least controller sample frequency, ideally native source frequency when supported) for distance, SOC, actual deployment/harvest, native mode, addon strategy, gear, throttle/brake, requested/applied scale, layer/cleanup state, clipping reason and timestamps; 1 Hz logging cannot localise short clipping events reliably. Benchmark log overhead and avoid unbounded per-frame allocations. No graphical circuit editor or user-drawn deployment zones exist yet.
+IMPLEMENTED in Revision 2.1: opt-in controller-rate trace for a single vehicle (nominal 10 Hz, capped at 6,000 rows per capture). Rows include monotonic elapsed time, sequence, session and participant identity, lap distance, observed SOC, deployment and recovery, speed, gear availability, inputs, native and addon modes, planner budget source, corner/reserve modifiers, previous and newly confirmed scales, and layer state. Stock capture computes the selected car's advisory request each poll while actuation is disabled. Trace gaps mark unavailable samples. The planner explanation describes an addon request; attributing a measured power drop to that request requires time/distance-matched evidence. README documents capture and alignment. REQUIRED: measure in-game logging overhead and collect matched stock/active runs. No graphical circuit editor or user-drawn deployment zones exist yet.
 
 PROPOSED editor: Swofty overlay/settings integration displaying circuit layout (verified coordinates), distance-aligned SOC and deployment/recovery graphs, current learned straights, predicted finish target, separate Charge/Race/Qualify profiles, draggable/snap-to-distance protected/deploy/harvest zones, override validation and reset to automatic. Track identity, length, versioned persistent profiles and import/export must not mix layouts or silently override native mode. Preview first; any actual harvest-zone write remains blocked pending verified actuator. Do not repurpose Input Overlay or add a conflicting hotkey without explicit approval.
 
@@ -163,7 +165,7 @@ CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, 
 | A06 | Positive current-gear Medium/Hotlap only, signed cells untouched, identity/readback and cleanup | CI VERIFIED fake SDK; live unproven |
 | A07 | MFD row changes with actual controls, native ERS and Boost priority on target build | REQUIRED live test |
 | A08 | All eligible 2026 cars deploy/recover as expected; no unexplained slowdown in stock-vs-addon comparison | REQUIRED live test |
-| A09 | No unwanted clipping on high-SOC straight/exit; planned taper traceable to strategy | REQUIRED high-rate trace |
+| A09 | No unwanted clipping on high-SOC straight/exit; planned taper traceable to strategy | controller-rate trace implemented; REQUIRED matched gameplay evidence |
 | A10 | Native fallback on unsupported build, missing data, pause, pit, flag, flashback, reset, session transition, disable/unload | partial mock coverage; REQUIRED live test |
 | A11 | Explicit offline guard and verified boost/override detection | REQUIRED; not independently implemented |
 | A12 | Actual native harvesting, energy/power limits and applicable FIA rule conformance | REQUIRED; no independent live validation |
@@ -171,7 +173,7 @@ CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, 
 | A14 | Graphical editor, persisted custom maps and versioned settings | PROPOSED; not implemented |
 | A15 | Stable performance with full grid across long races, bounded layer/log overhead | REQUIRED benchmark |
 
-Game validation sequence: install the v0.7.0 preview in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
+Game validation sequence: install a dev preview that includes the Revision 2.1 trace settings in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
 
 ## 11. Next work, in order
 
