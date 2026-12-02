@@ -1,0 +1,204 @@
+# Adaptive ERS 2026 — consolidated implementation specification
+
+| Document control | Value |
+|---|---|
+| Revision | 2.0 |
+| Updated | 2 December 2026 |
+| Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
+| Development baseline | v0.7.0, dev @ 8d3ac76a62c5d78d23bfa7575eef63d57b1b7210 |
+| Main baseline | v0.5.0, main @ 4d31121a0f8a32b5b1a7d063a35441b04a81d048 |
+| Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
+| Scope | Offline single-player 2026 ERS cars; player and AI |
+| Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
+
+**Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. This specification records rather than changes runtime behaviour.
+
+## 1. Objective and non-goals
+
+Provide realistic, adaptive electrical deployment and recovery for the F1 25 2026 cars, with charge management that reacts to actual SOC, driver inputs, circuit geometry and remaining straight length, and keeps the AI competitive. The player should be able to choose Charge, Race or Qualify in the normal Car Settings MFD. AI must independently manage its own energy strategy rather than follow the player's selection. The system should learn on any supported circuit without requiring a hand-authored Bahrain map.
+
+The earlier random superclipping and AI slowdown reports are motivation, not a reproduced root cause or a demonstrated fix. Unconditional position triggers, incorrect battery accounting, and interaction with baked AI performance data were hypotheses from the earlier discussion. The acceptance goal is to avoid unnecessary loss of deployment while managing real energy shortages; do not eliminate legitimate native clipping or manufacture extra battery energy.
+
+Keep F125 Input Overlay separate. Reuse supported Swofty interfaces; do not patch guessed offsets, force global AI speed/grip/power multipliers, inject controller input, fabricate SOC, change native mode selection, or overwrite native ERS limits without a separately verified design. Do not combine with older competing ERS modifiers when obtaining a stock baseline. Offline single-player is the only supported test scope; online compatibility is not claimed.
+
+## 2. Current evidence and compatibility
+
+- dev v0.7.0 includes real calls to the Swofty named car-operations layer API, not merely shadow recommendations. Main v0.5.0 is older; do not describe dev as merged or released. At review, dev was four commits ahead and one behind main; closed PR #1 is historical. No GitHub Releases were listed.
+- CI for the exact dev baseline succeeded on Windows (ClangCL DLL build, native callback fixture, gear-layer and portable tests) and Ubuntu (portable and SDK gear-layer tests). Windows preview artifact **Adaptive-ERS-2026-0.7.0-preview** exists. No real-game recording or live Steam/EA runtime result was provided for this review. Passing mocked readback is not proof of changed shaft power, pace, native boost or correct recovery.
+- Manifest requires launcher >=1.10.86; CI pins Swofty v1.10.93 commit 1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d. Upstream latest at review: v1.10.99, published 2 December 2026 11:23:17 UTC. The API, live, MFD, cars and events headers were byte-identical between the pin and v1.10.99. No v1.10.99 DLL rebuild or gameplay test was performed; retain the reproducible pin until a dedicated compatibility run.
+- SDK heading refers to ERS fields as v7 while the tagged table reports v5; the current design checks table >=2, actual named field resolution, expected field ID, per-car handle and readback rather than rejecting a working v5 table. Swofty field availability is still build dependent. MFD left/right support is documented for reference build and Steam 1.0.145; other builds can display a row without usable input.
+
+## 3. Architecture and ownership
+
+```text
+Native game / Swofty live snapshot
+         | SOC, inputs, raw mode, gear, lap distance, session/identity
+         v
+Session & per-car validity / timeline guard
+         |                             |
+         |                             +--> per-car learner (observed + stock)
+         |                                  16 energy bins / 128 road cells
+         v
+Player MFD strategy OR AI state machine
+         | setpoints / independent selection
+         v
+Strategy planner (SOC fallback / geometry / stock forecast)
+         | requested scale 0..1
+         v
+Eligibility + 5% quantization --> DeploymentLayers (named positive gear cell)
+         |                           | token, identity, readback, cleanup
+         v                           v
+Native power delivery and recovery --> observed telemetry / diagnostics
+```
+
+The game owns physical battery state, MGU-K delivery/recovery, power and per-lap allowances. The addon owns strategy selection, its learned data and reversible deployment scale layers only. Strategy is not native ERS mode. The portable kinetic reference model and original LeaseManager are useful regression models, not the live controller. No direct harvesting actuator, simulated battery write or native MFD replacement is present.
+
+| Source | Responsibility at baseline |
+|---|---|
+| native/src/plugin.cpp | Swofty callbacks, MFD, session/identity, sampling, learning, planning, logging, lifecycle |
+| strategy.hpp | strategy setpoints, AI hysteresis, SOC fallback, straight/corner budgeting |
+| learner.hpp | distance interpolation, per-car/raw-mode statistics, stock separation, geometry |
+| profile_map.hpp / straight_plan.hpp | section budgets, predicted SOC, straight extent and power horizon |
+| deployment_layer.hpp | live named field resolution, gear-specific scale, readback and cleanup |
+| capability_probe.hpp | optional read-only car-ops diagnostics |
+| controller.hpp / profiles/track_profiles.txt | legacy manual-profile Medium shadow model; not active strategy authority |
+| energy_flow.hpp | signed kinetic-energy simulation, efficiency and battery/lap constraints |
+| authority.hpp | historical simulated lease protocol (10% cap, sticky global fault); **not** current runtime policy |
+
+## 4. Player and AI strategy requirements
+
+### Player
+IMPLEMENTED: a separate addon row **ERS STRATEGY** in the existing Car Settings MFD, values CHARGE (0), RACE (1, default), QUALIFY (2). Normal MFD left/right selection. It is not a rename/replacement of the game's native ERS row. Applies on the next controller poll (nominally 0.1 s, not guaranteed latency); changes only the player car. Missing/invalid row, unavailable player identity, or AI takeover of the player car relinquishes deployment to the game. Native Overtake/raw 2 and None/raw 0 are untouched; independent 2026 Boost status is not exposed/proven.
+
+### AI
+IMPLEMENTED: each non-player AI vehicle owns its own state. In race/sprint, enter Charge at SOC <= minimum; remain charging until race finish target is reached, then return to Race. If finish equals minimum, use midpoint of min/max band as the resume threshold. In qualifying, driver status out-lap (3) or in-lap (2) selects Charge; flying lap (1) selects Qualify; missing/unknown phase leaves native. No dependence on player MFD. Include AI controls opponents independently. There is no proven attack/defend-aware AI override beyond preserving raw Overtake and unsupported modes; traffic, boost, AI baked tables and lap-time parity require actual validation.
+
+| Strategy | Default finish SOC | Intent |
+|---|---:|---|
+| Charge | 80% | Save energy; suppress eligible positive assist below upper target; spend only surplus above target. Native recovery, not forced charge. |
+| Race | 30% | Sustainable electrical assist across lap; budget against reserve, straight length and learned recovery. |
+| Qualify | 15% | Spend more on flying lap; protect minimum reserve, not race finish target. |
+
+Required: retain native modes and user boost priority; no forced gear changes, excessive harvesting torque, or shared AI/player state. Verify exact 2026 native mode and boost semantics for target builds, including momentary override in Medium/Hotlap. Until proved, treat this as experimental and run stock comparisons first.
+
+## 5. Settings and user controls
+
+| Manifest ID | Default | Meaning |
+|---|---:|---|
+| observe | true | Master adaptive ERS + telemetry switch |
+| apply_strategy | true | Enables live eligible deployment layer; off records stock relative to this addon |
+| include_ai | true | Observe/control eligible AI independently |
+| learn_laps | true | Per-car observed/stock learning |
+| probe_ers_fields | false | Read-only capability diagnostics |
+| shadow_medium_assumption | false | Legacy hypothetical manual Medium model; assumes no boost, does not grant write permission |
+| reserve_percent | 15 | Minimum planned SOC (0–50, step 5) |
+| max_soc_percent | 80 | Maximum planned SOC (55–100, step 5) |
+| finish_soc_percent | 30 | Race finish target (0–100, step 5), clamped to band |
+| reduction_percent | 20 | Legacy shadow maximum reduction (0–50, step 5); not the active scale cap |
+
+Required: explain that apply_strategy and include_ai are currently **on by default**; stock testing must explicitly disable apply_strategy and other ERS modifiers. The planner setpoints are not hardware cutoffs or regulatory limits. Upper target does not disable native recovery. A future safer preview default (opt-in active control) is recommended pending user approval and real-game evidence, not implemented by this documentation change.
+
+## 6. Sampling, identity and lifecycle
+
+IMPLEMENTED: nominal 10 Hz planner/sample (0.1 s), 1 Hz per-car status log. Bounded 32 vehicle slots; use vehicle IDs, not UDP slots or classification position. Player-only fast path avoids reading every opponent where session player ID is valid. Verify snapshot sequence before and after car collection; duplicate samples are ignored and stale >0.25 s invalidates state. Poll timing is not guaranteed in-game. Required have bits for session and car must be present; session type 5–14 treated as qualifying and 15–17 as race/sprint by current code; HUD visible, no safety car, red/yellow or chequered flag; finite track length, 2026 ERS class (1), racer, active result status, not in pits, speed >10 m/s. Verify session enum mappings on target builds. Missing optional pit-lane status currently defaults to 0, not independently proven outside pit lane.
+
+Identity combines session generation, session type, track key/length, vehicle slot, participant and player/AI role; layer also checks native handle. Reset state on changed track/session, slot reuse, invalid sample, rewind, invalid sequence or relevant capacity change. Session start/end/unload, pause/resume and car built/reset events are registered; rebuild events mark a bit for cleanup at next frame. Ended generation is rejected. Clean up on disable, loss of eligibility, gear/mode changes and unavailable core. Current lifecycle relies on callback availability; log subscription failures and test flow-thread and unload cleanup.
+
+REQUIRED hardening: explicit verified offline/session permission gate (current code relies on stated offline use and telemetry/session filters, not an independently verified online discriminator); prove addon disable/unload restores native state even when no subsequent frame runs; prove slot reuse and reset ordering with real core. Do not treat cleanup_pending as restored; a failed restore must block reapplication for that slot until confirmed. Decide whether to escalate to global lockout; current live backend is per-slot, unlike the historical portable authority model.
+
+## 7. Automatic profile and energy model
+
+Use joules and watts internally, m/s and metres, normalized lap progress x=d/L, SOC=E/C. Positive net section energy drains battery, negative recovers. Read actual SOC and capacity from the game; never integrate an artificial battery over the native value.
+
+### Learning (IMPLEMENTED)
+- Per vehicle and raw native mode 0..3, maintain 16 energy sections and 128 road cells, bounded to 1,000 accepted laps per statistics bucket. Use linear interpolation across boundaries and observed battery change, running mean/sample standard deviation, and straight votes. Complete laps only, from one observed timing-line crossing to the next; reject mixed native modes, significant distance/time gaps, rewinds and battery capacity changes.
+- Separate all observed laps (including controlled geometry) from stock-only energy baselines. A lap touched by a layer is excluded from stock; a straddling interval marks both laps. Require three complete accepted laps for a forecast. Straight cell known if at least two thirds of laps vote straight; instantaneous straight is steering magnitude <=0.10, throttle >=0.90, brake <=0.02. Require an observed endpoint; never assume the whole circuit is a straight.
+- Session-local, no disk persistence or cross-weekend calibration; logs can survive a reset. No guarantee that all laps are clean (traffic, weather, native boost or other mods may influence data). Standard deviation is diagnostic, not a confidence-weighted control bound. A stock baseline is relative to this addon's layers, not proof of completely unmodified game physics.
+- The first lap works from current SOC and driver inputs, even when no profile is available. Geometry-only and stock-lap plans progressively replace fallback. Manual profiles remain optional, legacy shadow diagnostics; empty file is valid and active planning does not require it.
+
+### Planner (IMPLEMENTED)
+Let C be capacity, E current store, Smin/Smax planned SOC band, Sf strategy finish target. Validate finite inputs and valid ordered setpoints. At each step, power cap reference Pmax is the game-reported native maximum, not the already-scaled output. A step energy cap is
+```text
+spendable_j = max(0, E - C * reserve)
+scale_step  = min(1, spendable_j / (dt * Pmax))
+```
+Charge uses reserve=Smax directly. Race/Qualify fallback uses target=min(1,(SOC-Sf)/((Smax-Sf)/2)) above Sf, otherwise zero (handle zero-width band). Non-straight target is multiplied by a SOC-dependent factor: base 0.50 Race or 0.75 Qualify, approaching 1 at upper band. The final target is limited by the step cap; no guaranteed realized SOC or motor power is implied.
+
+With stock statistics, estimate remaining signed energy section-by-section. Clamp planned consumption to available store above floor and planned recovery to room below the ceiling. If full planned positive consumption would finish below Sf, bisection (16 iterations) reduces the positive budget; return shortfall if even zero spending cannot reach Sf. Recovery is a forecast credit, not a command. Compute straight remaining metres and horizon t = remaining distance to the straight end or timing line / current speed; budget scheduled positive energy plus available forecast surplus, capped by energy above minimum; target power <= min(Pmax * band_fraction, budget/t). Without a stock map, allocate current energy above finish target proportionally across remaining known straight metres, credit no future harvest. Replan at timing line; a straight can cross it but the old lap budget cannot.
+
+Example (synthetic, defaults, unlearned accelerating straight, SOC 50%, step cap nonbinding): Charge 0%, Race 80%, Qualify 100% requested positive native setting. For an illustrative 4 MJ store, 15% minimum=0.6 MJ; 30% race target=1.2 MJ; 80% upper=3.2 MJ. At 50% store, race has 0.8 MJ above target; spread over 5 s, theoretical average available from that budget is 160 kW, not guaranteed shaft delivery. Actual game capacity, native limits, efficiency and gear/track factor determine output. No calibrated Bahrain distances or powers have been invented.
+
+### Harvesting and regulation (partial)
+Current live planner withholds positive assist to give native braking recovery a chance; it does not raise regenerative torque, set negative cells, write energy store, change efficiencies, change deploy/harvest limits, or enforce independent FIA 2026 energy allowances. The portable energy_step model separately tests signed drive/recovery, efficiency, battery headroom and per-lap battery budgets. Its parameter values are inputs, not proof of regulatory compliance. REQUIRED: version-pin official 2026 rules and confirm game model (including competition/session-specific allowances), units, MGU-K shaft vs battery energy, lap reset, native power curve and boost semantics before claiming realism or adding any recovery actuation. Do not use observed net SOC change as unbounded motor demand.
+
+## 8. Deployment, clipping and native fallback
+
+IMPLEMENTED: active adapter resolves **ers.medium.gear_1..8** or **ers.hotlap.gear_1..8** via Swofty field lookup and checks ID against the SDK constant; uses per-car layer SCALE on the current forward gear only. Read finite cell, require strictly positive native setting, check role/handle/participant, retain layer token and check scaled cell readback. Actual controller scale is floored to 5% steps in [0,1]; scale=1 restores/keeps native. Scale 0 suppresses eligible positive cell. This is not the earlier 10% prototype cap. It does not boost above native output or change negative harvest cells, raw None, Overtake or unknown modes. Applies only when valid strategy, throttle >=0.5, brake <=0.02 and finite known steering. Release when not eligible. Restore on gear or role changes; retry cleanup after failed/deferred unlayer, retain token when possible and report unknown applied scale if restoration unconfirmed. Core layers may follow slot resets; callback cleanup and actual restoration need game verification.
+
+A scale reduction is a strategy request and not necessarily observable clipping. Classify observed events:
+1. Native limit / depletion: game output falls with native limits or actual low SOC.
+2. Planned energy conservation: requested and confirmed reduction from the addon, justified by selected mode or future energy budget (may occur at high SOC in Charge or on a long straight).
+3. Unexplained drop: no expected native or strategy reason, mismatched layer/readback, or interruption in a high-priority acceleration zone. Investigate against stock telemetry.
+The current algorithm intentionally tapers during long straights and can lower corner assist; no fixed corner triggers intervention. It does not guarantee high-SOC Race/Qualify can never clip. REQUIRED: avoid unnecessary or abrupt taper, especially on acceleration/attack, preserve native boost and no unexplained high-SOC clipping. Add release hysteresis/rate limiting and explicit priority protection if measured transitions/pace require it. Any future custom map should let users mark deploy/harvest/protected sections by strategy without bypassing energy or safety constraints.
+
+## 9. Diagnostics and future circuit editor
+
+IMPLEMENTED: loader.log records car/role, lap and distance fraction, raw mode, store/capacity J, deploy/harvest W, max W, speed, throttle/brake, strategy/finish target, plan source (native/current_soc/straight_geometry/stock_laps), requested scale, layer status, applied scale, legacy shadow reason and forecast fields. Completed lap energy/map records include net_j, means, sample deviations, observed/predicted finish error where available, section targets and projected SOC; probe logs return codes and signed medium gear cell counts. active means scaled cell readback, not measured power. cleanup_pending means unknown scale/restore incomplete. Map diagnostic may use all observed laps; actual strategy forecast uses stock baseline.
+
+REQUIRED: add opt-in bounded high-resolution trace (at least controller sample frequency, ideally native source frequency when supported) for distance, SOC, actual deployment/harvest, native mode, addon strategy, gear, throttle/brake, requested/applied scale, layer/cleanup state, clipping reason and timestamps; 1 Hz logging cannot localise short clipping events reliably. Benchmark log overhead and avoid unbounded per-frame allocations. No graphical circuit editor or user-drawn deployment zones exist yet.
+
+PROPOSED editor: Swofty overlay/settings integration displaying circuit layout (verified coordinates), distance-aligned SOC and deployment/recovery graphs, current learned straights, predicted finish target, separate Charge/Race/Qualify profiles, draggable/snap-to-distance protected/deploy/harvest zones, override validation and reset to automatic. Track identity, length, versioned persistent profiles and import/export must not mix layouts or silently override native mode. Preview first; any actual harvest-zone write remains blocked pending verified actuator. Do not repurpose Input Overlay or add a conflicting hotkey without explicit approval.
+
+## 10. Verification and acceptance matrix
+
+CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, portable authority, SDK deployment-layer tests, and Windows registered callback adapter tests; Windows and Ubuntu jobs succeeded at the pinned commit. Artifact is an installable preview ZIP, not a confirmed release. Passing tests demonstrate arithmetic and fake-backend behaviour, not live performance.
+
+| ID | Acceptance / evidence needed | Baseline status |
+|---|---|---|
+| A01 | Build Windows DLL, Linux portable, package manifest/profile/DLL | CI VERIFIED |
+| A02 | First-lap strategy differs with SOC and mode, no manual track config | CI VERIFIED synthetic |
+| A03 | Independent player/AI selection and race hysteresis, qualifying phases | CI VERIFIED fake SDK |
+| A04 | 16/128 learning, capacity and mode isolation, gap/rewind rejection, stock segregation | CI VERIFIED synthetic |
+| A05 | Long/short straight budgeting, timing-line split, recovery saturation/finish shortfall | CI VERIFIED synthetic |
+| A06 | Positive current-gear Medium/Hotlap only, signed cells untouched, identity/readback and cleanup | CI VERIFIED fake SDK; live unproven |
+| A07 | MFD row changes with actual controls, native ERS and Boost priority on target build | REQUIRED live test |
+| A08 | All eligible 2026 cars deploy/recover as expected; no unexplained slowdown in stock-vs-addon comparison | REQUIRED live test |
+| A09 | No unwanted clipping on high-SOC straight/exit; planned taper traceable to strategy | REQUIRED high-rate trace |
+| A10 | Native fallback on unsupported build, missing data, pause, pit, flag, flashback, reset, session transition, disable/unload | partial mock coverage; REQUIRED live test |
+| A11 | Explicit offline guard and verified boost/override detection | REQUIRED; not independently implemented |
+| A12 | Actual native harvesting, energy/power limits and applicable FIA rule conformance | REQUIRED; no independent live validation |
+| A13 | Automatic profile usable across circuits, including layout without preloaded manual map | synthetic; REQUIRED multi-circuit live |
+| A14 | Graphical editor, persisted custom maps and versioned settings | PROPOSED; not implemented |
+| A15 | Stable performance with full grid across long races, bounded layer/log overhead | REQUIRED benchmark |
+
+Game validation sequence: install the v0.7.0 preview in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
+
+## 11. Next work, in order
+
+P0 — Produce actual high-rate traces from stock and active preview; verify offline guard, native boost/mode semantics and core-layer cleanup under rebuild/reset/unload. Review default-on actuation with user. Investigate unknown/missing fields and real AI performance, rather than adding more aggressive changes. No independent FIA compliance claim.
+
+P1 — Calibrate and improve the planner using measured data: separate stock vs controlled histories, confidence/error estimates, protect attack/exit zones, tune reserve targets, taper/hysteresis, avoid over-crediting recovery, benchmark full grid. Compare realistic deployment and natural harvest across race and qualifying. Keep unsupported boost/AI states native until verified.
+
+P2 — Build graphical, editable strategy-specific circuit maps and persistence; validate layout identity and user overrides. Decide whether an actual supported harvest actuator is necessary; implement only after build-specific proof and isolated tests of recovery/torque/lap limits. Maintain native authority and avoid cross-mode contamination.
+
+P3 — Run reproducible multi-track, multi-session game acceptance and compatibility tests, then review dev versus main, reconcile divergent history and create a deliberate PR/release. Do not merge or bump software version as part of this spec-only change.
+
+## 12. Version history and source trail
+
+- v0.1: standalone observation-only per-car predictor, conservative manual shadow zones.
+- v0.2: automatic 16-bin learning, separate modes/cars, initial CI.
+- v0.3: per-mode manual profiles, simulated lease and capability probe.
+- v0.4: learned finish forecast, stale sampling fixes and Windows preview packaging.
+- v0.5: automatic per-car energy/SOC maps and portable kinetic model; main baseline.
+- v0.6: SOC band and learned straight-length planner.
+- v0.7: Charge/Race/Qualify MFD, independent AI strategy and named reversible current-gear layers; regression rounding correction at baseline. Active preview, not live-validated.
+
+Evidence: project discussion on 30 November (original Adaptive ERS 2026 design and superclipping/AI investigation) and 1 December (SOC setpoints, straight lengths, MFD strategy and automation); source, manifest, README, workflow, tests and branch history at the exact baseline. Earlier chats were retrieved as summaries; not every original transcript/artifact was accessible. This repo document is the canonical consolidated revision rather than an edit to an old chat.
+
+- [dev baseline](https://github.com/L0G4NN/F125-ERS-Deployement/tree/8d3ac76a62c5d78d23bfa7575eef63d57b1b7210)
+- [main baseline](https://github.com/L0G4NN/F125-ERS-Deployement/tree/4d31121a0f8a32b5b1a7d063a35441b04a81d048)
+- [CI run and preview artifact](https://github.com/L0G4NN/F125-ERS-Deployement/actions/runs/46686874500)
+- [Swofty SDK pinned commit](https://github.com/Swofty-Developments/SwoftyLauncher/tree/1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d/packages/sdk/include)
+- [Latest upstream release at review](https://github.com/Swofty-Developments/SwoftyLauncher/releases/tag/v1.10.99)
+- [MFD reference](https://launcher.swofty.net/reference/std/mfd.html) / [Car physics](https://launcher.swofty.net/std/systems/car-physics.html)
+- [Historical actuator investigation](actuator-investigation.md) / [Historical authority prototype](authority-design.md)

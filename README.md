@@ -1,5 +1,7 @@
 # Adaptive ERS 2026
 
+**Development specification:** [Adaptive ERS 2026 — consolidated specification, Revision 2.0](docs/SPECIFICATION.md) (2 December 2026). Current dev implementation, historical decisions, requirements, verification and release gates.
+
 Version 0.7.0 adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD. Use the normal MFD left/right controls to select a strategy for your car. Race is the default. The addon runs in offline races, sprints and qualifying sessions for cars reporting a 2026 ERS.
 
 | MFD selection | Finish target with default settings | Driving behaviour |
