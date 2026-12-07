@@ -17,6 +17,7 @@ constexpr uint32_t player_id = 12;
 constexpr uint32_t ai_id = 5;
 constexpr int gear = 3;
 uint64_t sequence = 1;
+uint32_t session_generation = 1;
 unsigned session_reads = 0, car_reads = 0, player_rows = 0;
 bool include_ai = true, ai_driving = false, coherent = true, learning = true;
 bool observe = true, strategy_enabled = true, mfd_present = true, ai_present = false;
@@ -107,6 +108,7 @@ int read_session(SwoftyLiveSession* out) {
     out->have = SWOFTY_LIVE_SHAVE_TYPE | SWOFTY_LIVE_SHAVE_CARS | SWOFTY_LIVE_SHAVE_TRACK_LENGTH |
         SWOFTY_LIVE_SHAVE_TRACK_NAME | SWOFTY_LIVE_SHAVE_SAFETY_CAR | SWOFTY_LIVE_SHAVE_RED_FLAG |
         SWOFTY_LIVE_SHAVE_YELLOW | SWOFTY_LIVE_SHAVE_HUD | SWOFTY_LIVE_SHAVE_PLAYER;
+    out->generation = session_generation;
     out->type = session_type;
     out->hud_visible = 1;
     out->safety_car = safety_car;
@@ -281,6 +283,26 @@ void test_race_controls() {
         advance(1);
         assert_charge();
     }
+    // A pause invalidates telemetry, then the core can end/unload the session
+    // while the live table still exposes the old racing car.
+    fire(SWOFTY_EVENT_PAUSE);
+    fire(SWOFTY_EVENT_SESSION_END);
+    fire(SWOFTY_EVENT_SESSION_UNLOAD);
+    fire(SWOFTY_EVENT_RESUME);
+    advance(2);
+    assert_stock();
+    ++session_generation;
+    advance(1);
+    assert_charge();
+
+    // A session may end before the first coherent poll identifies it.
+    fire(SWOFTY_EVENT_SESSION_START);
+    fire(SWOFTY_EVENT_SESSION_END);
+    advance(2);
+    assert_stock();
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(1);
+    assert_charge();
     fire(SWOFTY_EVENT_SESSION_END);
     assert_stock();
 }

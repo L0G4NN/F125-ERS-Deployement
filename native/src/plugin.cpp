@@ -37,7 +37,9 @@ std::array<ers::AiStrategyState,live::max_cars> ai_strategies{};
 ers::DeploymentLayers layers;
 std::atomic<uint32_t> rebuilt_cars{0};
 bool paused=false;
-std::optional<uint32_t> ended_generation;
+// Session lifetime outlasts transient resets of the sampling and learning state.
+std::optional<uint32_t> last_observed_generation;
+bool session_ended=false;
 struct Identity { uint32_t participant; bool player,ai; bool operator==(const Identity&) const = default; };
 std::array<std::optional<Identity>,live::max_cars> identities{};
 std::array<bool,live::max_cars> probed{};
@@ -99,10 +101,11 @@ void clear() {
 void session_start(const SwoftyEvent*, void*) {
     clear();
     paused=false;
-    ended_generation.reset();
+    last_observed_generation.reset();
+    session_ended=false;
 }
 void session_end(const SwoftyEvent*, void*) {
-    if(generation)ended_generation=generation;
+    session_ended=true;
     clear();
     paused=false;
 }
@@ -169,7 +172,7 @@ void frame(double dt, void*) {
     if(!session){clear();return;}
     const double step=fresh_elapsed;fresh_elapsed=0;
     const auto& s=*session;
-    if(ended_generation==s.generation){clear();return;}
+    if(session_ended && (!last_observed_generation || *last_observed_generation==s.generation)){clear();return;}
     constexpr uint64_t session_bits=SWOFTY_LIVE_SHAVE_TYPE|SWOFTY_LIVE_SHAVE_CARS|SWOFTY_LIVE_SHAVE_TRACK_LENGTH|SWOFTY_LIVE_SHAVE_TRACK_NAME|SWOFTY_LIVE_SHAVE_SAFETY_CAR|SWOFTY_LIVE_SHAVE_RED_FLAG|SWOFTY_LIVE_SHAVE_YELLOW|SWOFTY_LIVE_SHAVE_HUD;
     if((s.have&session_bits)!=session_bits||s.type<5||s.type>17||!s.hud_visible||s.safety_car!=0||s.red_flag!=0||s.yellow_sectors!=0||s.chequered||!std::isfinite(s.track_length_m)||s.track_length_m<=0){clear();return;}
     const auto session_kind=s.type<15 ? ers::StrategySession::qualifying : ers::StrategySession::race;
@@ -194,7 +197,8 @@ void frame(double dt, void*) {
         clear();
         tick_elapsed=remainder;
         generation=s.generation;
-        ended_generation.reset();
+        last_observed_generation=s.generation;
+        session_ended=false;
         last_session_type=s.type;
         last_track=track;
         last_track_length_m=s.track_length_m;
