@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -43,7 +43,15 @@
       "id": "apply_strategy",
       "type": "toggle",
       "label": "Apply ERS strategies",
-      "description": "Scale eligible native deployment for the selected player strategy and included AI. Turn off to record stock laps and compare predictions.",
+      "description": "Adjust eligible native deployment for the selected player strategy and included AI. Turn off to record stock laps and compare predictions.",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "straight_assist",
+      "type": "toggle",
+      "label": "Straight-line assist (experimental)",
+      "description": "Raise weak Medium or Hotlap gear settings on high-charge straights for both player and included AI. Disable to use reductions alone.",
       "default": true,
       "binds": "native"
     },

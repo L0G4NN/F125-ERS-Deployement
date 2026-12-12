@@ -47,6 +47,12 @@ int main() {
             const double available=std::max(0.,in.store_j-sp.finish*capacity);
             assert(weighted->scale*in.native_max_deploy_w*in.step_s<=available+tolerance_j);
             if(mode==StrategyMode::charge)assert(plan->scale==weighted->scale);
+            else if(weighted->straight){
+                const auto& straight=*weighted->straight;
+                assert(straight.budget_j<=available+tolerance_j);
+                assert(straight.budget_j<=weighted->lap_budget_j+tolerance_j);
+                assert(straight.target_w*straight.horizon_s<=straight.budget_j+tolerance_j);
+            }
 
             if(!plan->straight || mode==StrategyMode::charge)continue;
             ++straights;

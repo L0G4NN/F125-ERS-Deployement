@@ -27,6 +27,8 @@ uint32_t mfd_index = 1;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
 std::optional<float> player_store;
+float speed_mps = 40, harvest_w = 0;
+bool assist = true;
 float player_brake = 0, player_deploy = 0;
 bool second_human = false, wrong_count = false, wrong_player = false, detail_failure = false;
 bool refuse_end_event = false;
@@ -97,12 +99,12 @@ SwoftyCarOps fake_ops() {
     };
     ops.layer = [](const char*, uint32_t id, uint32_t field, uint32_t op, float scale,
                    int32_t, uint32_t* token) -> int {
-        assert(op == SWOFTY_CAR_OP_SCALE && scale >= 0 && scale < 1);
+        assert((op == SWOFTY_CAR_OP_SCALE || op == SWOFTY_CAR_OP_SET) && scale >= 0 && scale <= 1);
         auto& cell = deployment_cell(*cells(id), field);
-        assert(cell > 0);
+        assert(cell > 0 || op==SWOFTY_CAR_OP_SET);
         *token = next_token++;
         tokens.emplace(*token, LayerToken{&cell, cell});
-        cell *= scale;
+        if(op==SWOFTY_CAR_OP_SET)cell=scale;else cell *= scale;
         return SWOFTY_ASSET_OK;
     };
     ops.unlayer = [](uint32_t token) -> int {
@@ -162,7 +164,8 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->gear = gear;
     out->pit_state = player ? player_pit : 0;
     out->result_status = 2;
-    out->speed = 40;
+    out->speed = speed_mps;
+    out->ers_harvest_k = harvest_w;
     out->ers_max_deploy = 350000;
     out->ers_capacity = 4000000;
     if(grid_size){
@@ -226,6 +229,59 @@ void advance(unsigned n) {
 
 void fire(const char* name) {
     event_callbacks.at(name)(nullptr, nullptr);
+}
+
+void test_assist(){
+    fire(SWOFTY_EVENT_SESSION_START);
+    ai_present=include_ai=true;
+    percent=75;
+    speed_mps=80;
+    player_store=ai_store=3.6e6f;
+    raw_mode=mfd_index=1;
+    advance(2);
+    assert(player_cells.mode[1]==0.90f && ai_cells.mode[3]==0.90f);
+    raw_mode=2;
+    advance(1);
+    assert(player_cells.mode[1]==0.5f && player_cells.mode[2]==1.f);
+    raw_mode=1;
+    mfd_index=2;
+    advance(1);
+    assert(player_cells.mode[1]==1.f);
+    player_brake=0.4f;
+    advance(1);
+    assert(player_cells.mode[1]==0.5f);
+    player_brake=0;
+    assist=false;
+    advance(1);
+    assert(tokens.empty());
+    fire(SWOFTY_EVENT_SESSION_END);
+    ai_present=false;
+    speed_mps=40;
+    player_store.reset();
+    ai_store=2e6f;
+    assist=true;
+    mfd_index=1;
+    // Reproduce sustained full-throttle recovery, then native Overtake.
+    player_cells.mode[1]=-0.18f;
+    speed_mps=84;
+    player_store=3.6e6f;
+    harvest_w=62500;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(4);
+    assert(player_cells.mode[1]==-0.18f && tokens.empty());
+    advance(1);
+    assert(player_cells.mode[1]==0.90f);
+    harvest_w=0;
+    advance(2);
+    assert(player_cells.mode[1]==0.90f);
+    raw_mode=2;
+    advance(1);
+    assert(tokens.empty() && player_cells.mode[1]==-0.18f);
+    fire(SWOFTY_EVENT_SESSION_END);
+    player_cells.mode[1]=0.5f;
+    speed_mps=40;
+    player_store.reset();
+    raw_mode=1;
 }
 
 void test_race_controls() {
@@ -539,6 +595,7 @@ void test_trace() {
     assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
     assert(has("layer=native applied_scale=1.00") && tokens.empty());
     assert(has("track_m=") && has("driver_id=-1 track=test"));
+    assert(has("prior_floor=0.00 applied_floor=0.00 harvest_streak_s=0.00"));
     assert(has("gate=stock") && has("deployed_lap_j=123456 harvested_lap_j=654321 harvest_limit_j=4000000"));
     tick(0.1,nullptr);
     assert(trace_rows==2); // Duplicate sequence.
@@ -595,10 +652,10 @@ void test_grid(unsigned count,unsigned laps) {
         for(unsigned i=0;i<count;++i){
             const auto& cell=grid_cells[i].mode;
             assert(cell[0]==-0.25f && cell[2]==1.f);
-            assert(cell[1]>=0 && cell[1]<=0.5f && cell[3]>=0 && cell[3]<=0.75f);
+            assert(cell[1]>=0 && (cell[1]<=0.5f || cell[1]==0.60f) && cell[3]>=0 && cell[3]<=0.75f);
             if(i==player_id)assert(cell[3]==0.75f);
             else assert(cell[1]==0.5f);
-            if(cell[1]<0.5f || cell[3]<0.75f)adjusted[i]=true;
+            if(cell[1]!=0.5f || cell[3]!=0.75f)adjusted[i]=true;
         }
     }
     fire(SWOFTY_EVENT_SESSION_END);
@@ -654,6 +711,7 @@ int main() {
     };
     api.setting = [](const char* id, uint32_t, SwoftySettingValue* out) {
         if(std::strcmp(id,"include_ai")==0) out->toggle=include_ai;
+        else if(std::strcmp(id,"straight_assist")==0) out->toggle=assist;
         else if(std::strcmp(id,"learn_laps")==0) out->toggle=learning;
         else if(std::strcmp(id,"apply_strategy")==0) out->toggle=strategy_enabled;
         else if(std::strcmp(id,"trace_enabled")==0) out->toggle=trace_enabled;
@@ -736,6 +794,11 @@ int main() {
         for(percent=0;percent<100;++percent)advance(1);
     }
     assert(last_player_row.find("learned_laps=")!=std::string::npos);
+    fire(SWOFTY_EVENT_PAUSE);
+    advance(5);
+    fire(SWOFTY_EVENT_RESUME);
+    advance(12);
+    assert(last_player_row.find("learned_laps=")!=std::string::npos);
     track_length_m+=20;
     percent=99;
     advance(12);
@@ -743,6 +806,7 @@ int main() {
 
     const auto ops = fake_ops();
     swofty::detail::set_car_ops_table(&ops);
+    test_assist();
     test_race_controls();
     test_ai_race_controls();
     test_qualifying_controls();

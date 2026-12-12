@@ -128,6 +128,14 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         const double spendable_j=std::max(0.,in.store_j-in.capacity_j*reserve);
         return std::min(1.,spendable_j/in.step_s/in.native_max_deploy_w);
     };
+    const auto headroom_j=[&](double recovery_j) {
+        // Qualifying uses more of the available charge before the next braking
+        // zone. Start both ramps above the lap finish target.
+        const double ceiling=std::max(finish,maximum-
+            (in.mode==StrategyMode::qualify ? 0.15*(maximum-minimum) : 0.));
+        const double taper=std::clamp((plan.soc-finish)/(ceiling-finish+0.01),0.,1.);
+        return std::max(0.,in.store_j+recovery_j-ceiling*in.capacity_j)*taper;
+    };
     if(in.mode!=StrategyMode::charge && priorities)plan.allocation=priorities->remaining(in.position,in.throttle,accelerating_straight,
                                                         in.native_max_deploy_w);
     if(!plan.allocation && baseline)
@@ -177,20 +185,40 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         plan.lap_budget_j=std::max(0.,in.store_j-in.capacity_j*finish+a.recovery_credit_j);
         // Recovery only informs pacing. Never borrow below the finish
         // reserve on the assumption that the next braking zone will deliver.
-        const double target=in.brake>0.02 || in.throttle<0.5 ? 0. :
+        double target=in.brake>0.02 || in.throttle<0.5 ? 0. :
             std::min(1.,plan.lap_budget_j*a.weight/a.weighted_demand_j);
+        if(accelerating_straight){
+            const double straight_end=plan.straight ?
+                in.position+plan.straight->remaining_m/in.lap_length_m : in.position;
+            const double recovery_end=std::min(1.,straight_end+1./bins);
+            const auto beyond=priorities->remaining(recovery_end,1.,false,in.native_max_deploy_w);
+            // Use only recovery near this straight for headroom. The whole
+            // lap's recovery already contributes to the pacing budget.
+            const double recovery=beyond ? std::max(0.,a.recovery_credit_j-beyond->recovery_credit_j) :
+                recovery_end==1. ? a.recovery_credit_j : 0.;
+            const double horizon=plan.straight ? std::max(2.,plan.straight->horizon_s) : 2.;
+            const double spendable=std::max(0.,in.store_j-finish*in.capacity_j);
+            const double extra=std::min(headroom_j(recovery),spendable);
+            if(extra>0){
+                plan.budget_source="weighted_headroom";
+                target=std::min(1.,target+extra/horizon/in.native_max_deploy_w);
+            }
+        }
         const double cap=step_scale(finish);
         plan.reserve_limited=cap<target;
         plan.corner_adjusted=!accelerating_straight && target>0;
         plan.scale=std::min(target,cap);
         if(plan.straight){
-            // Report this straight's share for diagnostics. It never
-            // overrides the common lap budget or the instantaneous reserve.
             const double end=in.position+plan.straight->remaining_m/in.lap_length_m;
             const auto later=priorities->remaining(end,1.,false,in.native_max_deploy_w);
             const double fraction=later ? 1.-later->weighted_demand_j/a.weighted_demand_j : 1.;
-            plan.straight->budget_j=plan.lap_budget_j*std::clamp(fraction,0.,1.);
-            plan.straight->target_w=plan.scale*in.native_max_deploy_w;
+            const double paced_j=plan.lap_budget_j*std::clamp(fraction,0.,1.);
+            const double requested_w=plan.scale*in.native_max_deploy_w;
+            const double spendable=std::max(0.,in.store_j-finish*in.capacity_j);
+            plan.straight->budget_j=std::min(spendable,std::max(paced_j,
+                requested_w*plan.straight->horizon_s));
+            plan.straight->target_w=std::min(requested_w,
+                plan.straight->budget_j/plan.straight->horizon_s);
         }
         return plan;
     }
@@ -204,6 +232,17 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
     double target=fallback;
     double reserve=finish;
     if(plan.straight) {
+        const double extra=headroom_j(0.);
+        if(extra>0){
+            auto& straight=*plan.straight;
+            const double spendable=std::max(0.,in.store_j-finish*in.capacity_j);
+            const double fraction=straight.horizon_s/std::max(2.,straight.horizon_s);
+            const double budget=std::min(spendable,straight.budget_j+extra*fraction);
+            const double power=std::min(in.native_max_deploy_w,budget/straight.horizon_s);
+            if(power>straight.target_w)plan.budget_source="straight_headroom";
+            straight.budget_j=std::max(straight.budget_j,budget);
+            straight.target_w=std::max(straight.target_w,power);
+        }
         target=plan.straight->target_w/in.native_max_deploy_w;
         if(using_stock_budget && section+1<bins)reserve=minimum;
     } else if(plan.map) {
@@ -215,6 +254,8 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
             if(section+1<bins)reserve=minimum;
         }
     }
+    if(accelerating_straight && !plan.straight && headroom_j(0.)>0.)
+        target=std::min(1.,target+headroom_j(0.)/2./in.native_max_deploy_w);
     if(!accelerating_straight){
         // Keep corner-exit assist when the battery is full. Steering by itself
         // should not cause an abrupt power reduction on a well-charged car.
