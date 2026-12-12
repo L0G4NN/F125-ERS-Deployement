@@ -2,6 +2,8 @@
 #include <swofty/mfd.hpp>
 #include <swofty/systems/cars.hpp>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cassert>
 #include <cstring>
 #include <cstdio>
@@ -25,7 +27,11 @@ uint32_t mfd_index = 1;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
 std::optional<float> player_store;
-float player_brake = 0;
+float player_brake = 0, player_deploy = 0;
+bool second_human = false, wrong_count = false, wrong_player = false, detail_failure = false;
+bool refuse_end_event = false;
+uint8_t hidden_by = 0;
+SwoftyLiveCarDetail player_detail{};
 uint8_t player_pit = 0;
 uint8_t session_type = 15, safety_car = 0, red_flag = 0, yellow_sectors = 0;
 std::optional<uint8_t> ai_phase;
@@ -43,11 +49,16 @@ struct DriveCells {
     std::array<float, 4> mode{-0.25f, 0.5f, 1.0f, 0.75f};
 };
 DriveCells player_cells, ai_cells;
+unsigned grid_size = 0, grid_sample = 0;
+std::array<DriveCells,SWOFTY_LIVE_MAX_CARS> grid_cells;
+constexpr unsigned samples_per_lap = 900;
+unsigned energy_rows = 0, stock_maps = 0;
 struct LayerToken { float* cell; float stock; };
 std::map<uint32_t,LayerToken> tokens;
 uint32_t next_token = 1;
 
 DriveCells* cells(uint32_t id) {
+    if(grid_size)return id<grid_size ? &grid_cells.at(id) : nullptr;
     if(id == player_id) return &player_cells;
     if(id == ai_id && ai_present) return &ai_cells;
     return nullptr;
@@ -67,7 +78,7 @@ SwoftyCarOps fake_ops() {
         auto* drive = cells(id);
         if(!drive) return SWOFTY_ASSET_UNAVAILABLE;
         if(handle) *handle = drive;
-        if(driving_ai) *driving_ai = id == ai_id || ai_driving;
+        if(driving_ai) *driving_ai = id != player_id || ai_driving;
         return SWOFTY_ASSET_OK;
     };
     ops.get = [](uint32_t id, const void* handle, uint32_t field, float* out) -> int {
@@ -109,13 +120,17 @@ int read_session(SwoftyLiveSession* out) {
         SWOFTY_LIVE_SHAVE_TRACK_NAME | SWOFTY_LIVE_SHAVE_SAFETY_CAR | SWOFTY_LIVE_SHAVE_RED_FLAG |
         SWOFTY_LIVE_SHAVE_YELLOW | SWOFTY_LIVE_SHAVE_HUD | SWOFTY_LIVE_SHAVE_PLAYER;
     out->generation = session_generation;
+    out->cars = grid_size ? grid_size : 1 + unsigned(ai_present);
+    out->racers = out->cars + unsigned(wrong_count);
+    std::memcpy(out->track_name,"test",5);
+    out->hud_hidden_by = hidden_by;
     out->type = session_type;
     out->hud_visible = 1;
     out->safety_car = safety_car;
     out->red_flag = red_flag;
     out->yellow_sectors = yellow_sectors;
     out->track_length_m = track_length_m;
-    out->player = player_id;
+    out->player = wrong_player ? ai_id : player_id;
     return SWOFTY_ASSET_OK;
 }
 
@@ -128,9 +143,10 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->have = SWOFTY_LIVE_HAVE_IDENT | SWOFTY_LIVE_HAVE_SPEED | SWOFTY_LIVE_HAVE_PEDALS |
         SWOFTY_LIVE_HAVE_ERS_STORE | SWOFTY_LIVE_HAVE_ERS_POWER | SWOFTY_LIVE_HAVE_ERS_MODE | SWOFTY_LIVE_HAVE_STEER |
         SWOFTY_LIVE_HAVE_PROGRESS | SWOFTY_LIVE_HAVE_CLASS | SWOFTY_LIVE_HAVE_PIT | SWOFTY_LIVE_HAVE_GEAR;
+    if(player)out->have |= player_detail.have | SWOFTY_LIVE_HAVE_ERS_LAP;
     if(!player && ai_phase)out->have |= SWOFTY_LIVE_HAVE_DRIVER_STATUS;
     out->flags = SWOFTY_LIVE_CAR_RACER | (player ? SWOFTY_LIVE_CAR_PLAYER : 0) |
-        ((!player || ai_driving) ? SWOFTY_LIVE_CAR_AI_DRIVING : 0);
+        (((!player && !second_human) || ai_driving) ? SWOFTY_LIVE_CAR_AI_DRIVING : 0);
     out->throttle = 1.f;
     out->brake = player ? player_brake : 0;
     out->steer = percent>=60 ? 0.f : 0.5f;
@@ -139,16 +155,40 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->lap_m = (track_length_m/100.f)*percent;
     out->ers_store = player ? player_store.value_or(3000000.f-100000.f*lap_number-1000.f*percent) : ai_store;
     out->ers_mode = player ? raw_mode : 3;
+    out->ers_deploy = player ? player_deploy : 0;
+    out->ers_deployed_lap = 123456;
+    out->ers_harvested_lap = 654321;
+    out->ers_harvest_limit_lap = 4000000;
     out->gear = gear;
     out->pit_state = player ? player_pit : 0;
     out->result_status = 2;
     out->speed = 40;
     out->ers_max_deploy = 350000;
     out->ers_capacity = 4000000;
+    if(grid_size){
+        const unsigned offset=grid_sample+17*id;
+        const unsigned step=offset%samples_per_lap;
+        out->lap=int(offset/samples_per_lap);
+        out->lap_m=track_length_m*(float(step)/samples_per_lap);
+        const unsigned section=step%150;
+        const bool straight=section<100;
+        out->steer=straight ? 0.f : 0.3f;
+        out->brake=straight ? 0.f : 0.6f;
+        out->throttle=straight ? 1.f : 0.f;
+        out->ers_deploy=straight ? 180000.f : -20000.f;
+        out->ers_store=2400000.f-9000.f*(straight ? section : 2*(150-section));
+        out->speed=track_length_m/90.f;
+    }
     return SWOFTY_ASSET_OK;
 }
 
 int read_car_detail(uint32_t id, SwoftyLiveCarDetail* out) {
+    if(id == player_id){
+        if(detail_failure)return SWOFTY_ASSET_UNAVAILABLE;
+        *out=player_detail;
+        out->vehicle=player_id;
+        return SWOFTY_ASSET_OK;
+    }
     assert(id == ai_id);
     if(!ai_phase) return SWOFTY_ASSET_UNAVAILABLE;
     out->have = SWOFTY_LIVE_HAVE_DRIVER_STATUS;
@@ -173,7 +213,8 @@ void capture_log(const char* format, ...) {
         last_player_row=line;
     }
     if(std::strstr(line,"[adaptive-ers-map]"))last_map_row=line;
-    if(std::strstr(line,"[adaptive-ers-energy]"))last_energy_row=line;
+    if(std::strstr(line,"[adaptive-ers-energy]")){last_energy_row=line;++energy_rows;}
+    if(std::strstr(line,"plan_source=stock_laps"))++stock_maps;
 }
 
 void advance(unsigned n) {
@@ -374,6 +415,112 @@ void test_qualifying_controls() {
     fire(SWOFTY_EVENT_SESSION_END);
 }
 
+void test_eligibility() {
+    include_ai=false;
+    ai_present=true;
+    session_type=15;
+    lap_number=1;
+    percent=62;
+    raw_mode=1;
+    player_store=2e6f;
+    mfd_index=0;
+    mfd_present=true;
+    fire(SWOFTY_EVENT_SESSION_START);
+    const auto active=[] { assert(tokens.size()==1 && player_cells.mode[1]==0); };
+    const auto stock=[] { assert(tokens.empty() && player_cells.mode[1]==0.5f); };
+    advance(1);
+    active();
+    for(bool* blocked : {&second_human, &wrong_count, &wrong_player}){
+        *blocked=true;
+        advance(1);
+        stock();
+        *blocked=false;
+        advance(1);
+        active();
+    }
+    player_detail.have=SWOFTY_LIVE_HAVE_FIA_FLAG | SWOFTY_LIVE_HAVE_PIT_TIMING |
+                       SWOFTY_LIVE_HAVE_PIT_LIMITER | SWOFTY_LIVE_HAVE_IDENTITY;
+    player_detail.fia_flag=3;
+    advance(1);
+    stock();
+    player_detail.fia_flag=2;
+    advance(1);
+    active();
+    for(auto* signal : {&player_detail.pit_lane_timer_active,&player_detail.pit_limiter,&hidden_by}){
+        *signal=1;
+        advance(1);
+        stock();
+        *signal=0;
+        advance(1);
+        active();
+    }
+    detail_failure=true;
+    advance(1);
+    stock();
+    detail_failure=false;
+    advance(1);
+    active();
+    const auto token=tokens.begin()->first;
+    ++player_detail.driver_id;
+    advance(1);
+    active();
+    assert(tokens.begin()->first!=token);
+    player_deploy=-50000;
+    advance(1);
+    stock();
+    player_deploy=0;
+    advance(1);
+    active();
+
+    strategy_enabled=false;
+    tick(0.1,nullptr); // Same telemetry, changed controls.
+    stock();
+    strategy_enabled=true;
+    tick(0.1,nullptr);
+    stock();
+    advance(1);
+    active();
+    fire(SWOFTY_EVENT_PAUSE);
+    fire(SWOFTY_EVENT_RESUME);
+    tick(0.1,nullptr); // The pre-pause sample cannot rearm a lease.
+    stock();
+    advance(1);
+    active();
+    tick(0.1,nullptr);
+    tick(0.1,nullptr);
+    tick(0.06,nullptr);
+    stock();
+    advance(1);
+    active();
+    fire(SWOFTY_EVENT_SESSION_END);
+    player_detail={};
+    ai_present=false;
+}
+
+void test_signed_power_and_line() {
+    learning=true;
+    include_ai=false;
+    strategy_enabled=false;
+    player_store.reset();
+    fire(SWOFTY_EVENT_SESSION_START);
+    last_energy_row.clear();
+    const auto before=energy_rows;
+    for(lap_number=0;lap_number<4;++lap_number){
+        for(percent=0;percent<=100;++percent){
+            player_deploy=percent==55 ? -50000.f : 0.f;
+            player_brake=percent==55 ? 0.7f : 0.f;
+            advance(1);
+        }
+    }
+    percent=0;
+    advance(1);
+    assert(energy_rows-before==3);
+    assert(last_energy_row.find("lap=3 raw_mode=1 count=3")!=std::string::npos);
+    assert(tokens.empty());
+    fire(SWOFTY_EVENT_SESSION_END);
+    strategy_enabled=true;
+}
+
 void test_trace() {
     assert(trace_rows==0);
     const auto has=[](const char* field){ return last_trace.find(field)!=std::string::npos; };
@@ -391,6 +538,8 @@ void test_trace() {
     assert(trace_rows==2 && has("row=2 ") && has("car=12 participant=32 player=1"));
     assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
     assert(has("layer=native applied_scale=1.00") && tokens.empty());
+    assert(has("track_m=") && has("driver_id=-1 track=test"));
+    assert(has("gate=stock") && has("deployed_lap_j=123456 harvested_lap_j=654321 harvest_limit_j=4000000"));
     tick(0.1,nullptr);
     assert(trace_rows==2); // Duplicate sequence.
     coherent=false;
@@ -400,7 +549,7 @@ void test_trace() {
 
     strategy_enabled=true;
     advance(1);
-    assert(has("prior_scale=1.00 layer=active applied_scale=0.00"));
+    assert(has("prior_scale=1.00 layer=active applied_scale=0.00 gate=eligible"));
     raw_mode=2;
     advance(1);
     assert(has("raw_mode=2") && has("budget=none") && has("prior_scale=0.00 layer=native applied_scale=1.00"));
@@ -424,6 +573,45 @@ void test_trace() {
     advance(1);
     assert(trace_rows==6001 && has("row=1 t_s=0.000"));
     fire(SWOFTY_EVENT_SESSION_END);
+    trace_enabled=false;
+}
+
+// A deterministic load test of the registered callback, including learning,
+// logging and the fake layer API. These counters do not model vehicle physics.
+void test_grid(unsigned count,unsigned laps) {
+    const auto before=energy_rows, first_token=next_token, maps=stock_maps;
+    const auto start=std::chrono::steady_clock::now();
+    grid_size=count;
+    raw_mode=1;
+    mfd_index=1;
+    std::array<bool,SWOFTY_LIVE_MAX_CARS> adjusted{};
+    learning=include_ai=true;
+    fire(SWOFTY_EVENT_SESSION_START);
+    for(grid_sample=0;grid_sample<laps*samples_per_lap;++grid_sample){
+        strategy_enabled=grid_sample>=4*samples_per_lap+1;
+        advance(1);
+        assert(tokens.size()<=count);
+        if(!strategy_enabled)assert(tokens.empty());
+        for(unsigned i=0;i<count;++i){
+            const auto& cell=grid_cells[i].mode;
+            assert(cell[0]==-0.25f && cell[2]==1.f);
+            assert(cell[1]>=0 && cell[1]<=0.5f && cell[3]>=0 && cell[3]<=0.75f);
+            if(i==player_id)assert(cell[3]==0.75f);
+            else assert(cell[1]==0.5f);
+            if(cell[1]<0.5f || cell[3]<0.75f)adjusted[i]=true;
+        }
+    }
+    fire(SWOFTY_EVENT_SESSION_END);
+    assert(tokens.empty() && next_token>first_token && stock_maps>maps);
+    for(unsigned i=0;i<count;++i){
+        assert(adjusted[i]);
+        assert(grid_cells[i].mode==DriveCells{}.mode);
+    }
+    assert(energy_rows-before>=(laps-2)*count);
+    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+    std::printf("Mock grid %u cars x %u laps, %u car samples, %u learned laps, %u layer registrations, %.3f s\n",
+        count,laps,count*laps*samples_per_lap,energy_rows-before,next_token-first_token,elapsed);
+    grid_size=0;
 }
 
 }
@@ -449,8 +637,9 @@ int main() {
     swofty::hud::mfd::detail::set_table(&mfd);
     SwoftyEvents events{};
     events.subscribe = [](const char* name, SwoftyEventFn fn, void*, uint32_t*) -> int {
+        if(refuse_end_event && std::strcmp(name,SWOFTY_EVENT_SESSION_END)==0)return int(SWOFTY_ASSET_UNAVAILABLE);
         event_callbacks.emplace(name, fn);
-        return SWOFTY_ASSET_OK;
+        return int(SWOFTY_ASSET_OK);
     };
     events.on_frame = [](SwoftyFrameFn fn, void*, uint32_t*) -> int { tick = fn; return SWOFTY_ASSET_OK; };
     SwoftyApi api{};
@@ -557,7 +746,22 @@ int main() {
     test_race_controls();
     test_ai_race_controls();
     test_qualifying_controls();
+    test_eligibility();
+    test_signed_power_and_line();
     test_trace();
+    test_grid(22,70);
+    test_grid(SWOFTY_LIVE_MAX_CARS,6);
+
+    // Simulate an unavailable lifecycle event on startup. Still observe,
+    // but do not leave the core with a layer that cannot be cleaned up.
+    refuse_end_event=true;
+    load_addon();
+    fire(SWOFTY_EVENT_SESSION_START);
+    mfd_index=0;
+    const auto previous_rows=player_rows;
+    advance(15);
+    assert(player_rows>previous_rows && tokens.empty());
+    assert(last_player_row.find("gate=lifecycle")!=std::string::npos);
     swofty::detail::set_car_ops_table(nullptr);
     swofty::hud::mfd::detail::set_table(nullptr);
 }

@@ -18,8 +18,15 @@ add_ers_test(controller_tests tests/test.cpp)
 add_ers_test(learning_tests tests/test_learning.cpp)
 add_ers_test(profile_map_tests tests/test_profile_map.cpp)
 add_ers_test(strategy_tests tests/test_strategy.cpp)
+add_ers_test(strategy_invariant_tests tests/test_strategy_invariants.cpp)
 add_ers_test(energy_flow_tests tests/test_energy_flow.cpp)
 add_ers_test(authority_tests tests/test_authority.cpp)
+
+find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME trace_comparison_tests
+           COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_compare_traces.py")
+endif()
 
 set(SWOFTY_SDK_INCLUDE "" CACHE PATH "Directory containing swofty_api.h and swofty/")
 if(SWOFTY_SDK_INCLUDE)

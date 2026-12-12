@@ -91,4 +91,15 @@ int main(){
         }
     }
     assert(controlled.modes[1].count==4 && controlled.stock_modes[1].count==1);
+
+    Learner line;
+    for(int lap=0;lap<4;++lap) {
+        for(int i=0;i<100;++i)line.feed(point(lap,i));
+        auto end=point(lap,100);
+        end.fraction=std::nextafter(1.,0.);
+        line.feed(end);
+    }
+    const auto crossing=line.feed(point(4,0));
+    assert(crossing && crossing->lap==3 && line.stock_modes[1].count==3);
+    for(double net:crossing->net_j)assert(std::abs(net-6250.)<1e-5);
 }

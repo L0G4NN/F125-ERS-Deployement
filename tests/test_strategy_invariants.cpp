@@ -1,0 +1,50 @@
+#include "strategy.hpp"
+#include <cassert>
+#include <cstdio>
+#include <random>
+
+int main() {
+    using namespace ers;
+    std::mt19937_64 rng(1731);
+    const auto unit=[&]{return std::generate_canonical<double,53>(rng);};
+    unsigned decisions=0, straights=0;
+    constexpr double tolerance_j=1e-5;
+    for(unsigned i=0;i<100000;++i) {
+        EnergyStats stock;
+        stock.count=3;
+        for(auto& mean:stock.mean)mean=(unit()-0.4)*1.2e6;
+        for(auto& votes:stock.straight_votes)votes=static_cast<uint16_t>(rng()%4);
+        const double capacity=1e6+unit()*4e6;
+        StrategyInput in{
+            .setpoints={unit()*0.5,0.55+0.45*unit(),unit()},
+            .position=unit(), .lap_length_m=3000+unit()*4000, .speed_mps=20+unit()*75,
+            .store_j=unit()*capacity, .capacity_j=capacity,
+            .native_deploy_w=unit()*350000, .native_max_deploy_w=100000+unit()*250000,
+            .throttle=1, .brake=0, .step_s=0.07+unit()*0.18, .on_straight=true
+        };
+        if(i%40==0)in.position=std::nextafter(1.,0.);
+        if(i%60==0)in.position=0.;
+        for(auto mode:{StrategyMode::race, StrategyMode::qualify, StrategyMode::charge}) {
+            in.mode=mode;
+            const auto plan=plan_strategy(in,&stock);
+            ++decisions;
+            assert(plan && plan->map && plan->scale>=0 && plan->scale<=1.);
+            const auto& sp=plan->setpoints;
+            const double reserve=mode==StrategyMode::charge ? sp.maximum : sp.minimum;
+            const double allowed=std::max(0.,in.store_j-reserve*capacity);
+            assert(plan->scale*in.native_max_deploy_w*in.step_s<=allowed+tolerance_j);
+
+            if(!plan->straight || mode==StrategyMode::charge)continue;
+            ++straights;
+            // Net-energy history can expose extra recovery. It must never
+            // eliminate assist funded by the current distance share.
+            const auto geometry=plan_strategy(in,nullptr,&stock);
+            assert(geometry && geometry->straight);
+            assert(plan->scale+1e-10>=geometry->scale);
+            const auto& straight=*plan->straight;
+            assert(straight.budget_j<=allowed+tolerance_j);
+            assert(straight.target_w*straight.horizon_s<=straight.budget_j+tolerance_j);
+        }
+    }
+    std::printf("%u strategy decisions, %u straight budgets checked\n",decisions,straights);
+}

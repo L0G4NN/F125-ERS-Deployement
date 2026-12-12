@@ -1,8 +1,19 @@
 # Adaptive ERS 2026
 
-**Development specification:** [Adaptive ERS 2026 — consolidated specification, Revision 2.1](docs/SPECIFICATION.md) (2 December 2026). Current dev implementation, historical decisions, requirements, verification and release gates.
+**[Development specification, revision 2.2](docs/SPECIFICATION.md)** · 12 December 2026
 
-Version 0.7.0 adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD. Use the normal MFD left/right controls to select a strategy for your car. Race is the default. The addon runs in offline races, sprints and qualifying sessions for cars reporting a 2026 ERS.
+## 0.7.1 development preview
+
+**Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
+
+- A straight can share an energy section with braking. Race and Qualify now keep a distance-based share of existing charge above the finish target when the net section forecast would allocate less. This can spend charge earlier in the lap.
+- The learner accepts signed power during recovery and an exact track-length reading at the timing line. Native recovery stays under game control.
+- The addon checks the reported grid, local caution and pit signals, telemetry freshness and restoration of the previous gear setting. A second detected human driver blocks deployment adjustments.
+- The [trace comparison tool](tools/compare_traces.py) compares stock and active speed, power and SOC by distance.
+
+## Driver controls
+
+The addon adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD. Use the normal MFD left/right controls to select a strategy for your car. Race is the default. The addon supports offline races, sprints and qualifying sessions for cars reporting a 2026 ERS.
 
 | MFD selection | Finish target with default settings | Driving behaviour |
 | --- | --- | --- |
@@ -27,7 +38,7 @@ The controller reads the selected MFD row and uses Swofty's per-car handling lay
 
 Braking, lifting below half throttle, entering the pits, a caution, pausing, ending the session or losing valid telemetry releases the adjustment. The controller checks the car handle, role, field identity and immediate readback. Release failures are retried before reusing a layer. Core layers follow vehicle slots across rebuilds, so the addon also watches car rebuild/reset events. Swofty exposes no independent 2026 Boost activation signal. Its interaction with a Medium or Hotlap gear cell and the effect on actual AI pace still need an offline game run.
 
-**Enable adaptive ERS and telemetry** is the master switch. Turn off **Apply ERS strategies** to record stock laps and compare the strategy estimates. **Include AI drivers** controls opponents independently. A missing MFD row leaves the player on native deployment. If the game build lacks the required car operations the addon can still observe and log.
+**Enable adaptive ERS and telemetry** is the master switch. Turn off **Apply ERS strategies** to record stock laps and compare the strategy estimates. **Include AI drivers** controls opponents independently. A missing MFD row leaves the player on native deployment. Missing car operations or an unavailable session, pause or resume subscription limit the addon to observation. With control on, the addon checks all racer identities even if AI control is off. An incomplete racer count, a conflicting player ID or a detected human opponent blocks adjustments. These checks cannot prove a session is offline. Keep online play out of scope.
 
 In `swofty/loader.log`, per-car records include the strategy, finish target, requested scale, layer status and confirmed applied scale. `active` means the core returned the scaled gear value. `cleanup_pending` means restoration is still being checked and the displayed scale is unknown. The energy and map records show observed net joules and projected section-end SOC. Optional manual track profiles, the shadow reduction calculation and the field probe provide diagnostics.
 
@@ -39,13 +50,25 @@ In `swofty/loader.log`, per-car records include the strategy, finish target, req
 
 Align runs by lap and `dist_m`. The snapshot records actual deployment and recovery **before** the controller processes that sample. `prior_scale` is the addon's last known scale for the slot on entry to the decision. `requested_scale` is the planner's estimate, including in stock runs. `layer` and `applied_scale` describe the result for subsequent physics updates. A `cleanup_pending` scale or unavailable request is reported as NaN. `budget`, `corner_adjusted` and `reserve_limited` explain how the planner chose the request. A power drop with native scale still needs comparison with the stock run. Paused, stale or rejected snapshots produce gaps. Use `seq`, monotonic wall time `t_s`, session generation and participant ID to spot discontinuities.
 
+### Compare two captures
+
+Save one capture per file. Use the same circuit, driver, car slot, session type and battery capacity for both runs. With Python 3.9 or newer, run the following from the source checkout. Use the lap numbers shown in the logs.
+
+```sh
+python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
+```
+
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+
+The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
+
 ## Install and build
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download the Windows artifact `Adaptive-ERS-2026-0.7.0-preview` from the dev workflow, install its ZIP with `swofty addons install <path-to-zip>`, and enable **Adaptive ERS 2026** in your profile. [Regression workflow](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml?query=branch%3Adev)
+Download the Windows artifact `Adaptive-ERS-2026-0.7.1-preview` from the dev workflow, install its ZIP with `swofty addons install <path-to-zip>`, and enable **Adaptive ERS 2026** in your profile. [Regression workflow](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml?query=branch%3Adev)
 
-Use CMake and a C++20 compiler to run the portable tests. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
+Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 
 ```sh
 cmake -S . -B build -DSWOFTY_SDK_INCLUDE=/path/to/sdk/include

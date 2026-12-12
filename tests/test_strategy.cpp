@@ -155,6 +155,34 @@ int main() {
     in.store_j=2e6;
     assert(std::string_view(plan(StrategyMode::race,&model).budget_source)=="section_budget");
 
+    // Heavy braking in the same bin hides a straight's deployment in net
+    // energy. The remaining bins consume all forecast surplus at 90% SOC.
+    ers::EnergyStats mixed;
+    mixed.count=3;
+    mixed.mean.fill(160000);
+    mixed.mean[0]=-150000;
+    for(unsigned i=0;i<ers::road_cells;++i)if(i%32<8)mixed.straight_votes[i]=3;
+    in.position=0;
+    in.store_j=3.6e6;
+    in.native_max_deploy_w=350000;
+    const auto high=plan(StrategyMode::race,&mixed);
+    assert(high.map && high.straight && high.map->net_j[0]==0);
+    assert(std::string_view(high.budget_source)=="geometry_floor");
+    assert(equal_joules(high.straight->budget_j,600000));
+    assert(equal_joules(high.straight->target_w,120000));
+    assert(std::abs(high.scale-120./350)<1e-9);
+    assert(plan(StrategyMode::qualify,&mixed).scale>=high.scale);
+    in.store_j=1.2e6;
+    assert(plan(StrategyMode::race,&mixed).scale==0);
+    assert(plan(StrategyMode::charge,&mixed).scale==0);
+    // A partial last cell does not force a sudden cut just because it
+    // ends before the next poll. Keep spreading energy over known metres.
+    in.position=399./6400;
+    in.store_j=3.6e6;
+    const auto tail=plan(StrategyMode::race,nullptr,&mixed);
+    assert(tail.straight && tail.straight->horizon_s<in.step_s);
+    assert(equal_joules(tail.straight->target_w,2.4e6*80/1201));
+
     in.position=0.99;
     in.store_j=1.2e6;
     model.mean.back()=100000;

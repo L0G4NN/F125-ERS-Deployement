@@ -151,7 +151,10 @@ public:
             }
             if (lease.written) {
                 void* handle = nullptr;
-                if (lease.ops->car(vehicle, &handle, nullptr) == SWOFTY_ASSET_OK && handle == lease.handle) {
+                // An unavailable table or a gap between builds does not prove
+                // that the old cell was restored. Never scale over a pending write.
+                if (lease.ops->car(vehicle, &handle, nullptr) != SWOFTY_ASSET_OK || !handle) return false;
+                if (handle == lease.handle) {
                     const auto current = read_cell(lease.ops, vehicle, lease.handle, lease.field);
                     // Unlayer can defer restoration until the next core frame.
                     if (!current || same_cell(*current, *lease.written)) return false;
@@ -175,7 +178,7 @@ public:
         constexpr uint64_t required = SWOFTY_LIVE_HAVE_IDENT | SWOFTY_LIVE_HAVE_GEAR | SWOFTY_LIVE_HAVE_ERS_MODE;
         const uint8_t driver = car.flags & driver_mask;
         const bool safety_car = (car.have & SWOFTY_LIVE_HAVE_GARAGE) && car.garage == SWOFTY_LIVE_GARAGE_SAFETY_CAR;
-        if ((car.have & required) != required || !(car.flags & SWOFTY_LIVE_CAR_RACER) || !driver ||
+        if ((car.have & required) != required || !(car.flags & SWOFTY_LIVE_CAR_RACER) || !driver || driver == driver_mask ||
             safety_car || (car.ers_mode != 1 && car.ers_mode != 3) || car.gear < 1 || car.gear > 8 || scale == 1 ||
             !std::isfinite(scale) || scale < 0 || scale > 1)
             return fallback(vehicle, LayerStatus::native);

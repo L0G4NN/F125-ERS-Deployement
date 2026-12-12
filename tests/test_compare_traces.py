@@ -1,0 +1,69 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from compare_traces import compare, read_lap
+
+
+def trace(active):
+    rows = []
+    for i in range(3):
+        budget = "geometry_floor" if i == 0 else "straight_budget"
+        prior, scale = (1 if i == 0 else 0.3, 0.3) if active else (1, 1)
+        rows.append(
+            f"[loader] [adaptive-ers-trace] row={i+1} t_s={i/10} seq={i*6} gen=1 session=15 "
+            f"car=12 participant=32 player=1 ai=0 lap=4 dist_m={100+i*8+active} speed_mps={80-active} "
+            f"soc_pct=90 capacity_j=4000000 deploy_w={200000-100000*active} harvest_k_w=0 "
+            f"gear=5 gear_known=1 throttle=1 brake=0 raw_mode=1 strategy=Race control={active} "
+            f"budget={budget} prior_scale={prior} layer={'active' if active else 'native'} "
+            f"applied_scale={scale} gate={'eligible' if active else 'stock'} "
+            "track_m=6400 driver_id=-1 track=Test Circuit\n")
+    return "".join(rows)
+
+
+class TraceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "loader.log"
+
+    def load(self, text, control=1):
+        self.path.write_text("other message\n" + text, encoding="utf-8")
+        return read_lap(self.path, 4, control)
+
+    def test_prior_command(self):
+        pairs = compare(self.load(trace(0), 0), self.load(trace(1)))
+        self.assertEqual(len(pairs), 2)
+        first = pairs[0]
+        self.assertEqual(first["delta_kmh"], -3.6)
+        self.assertEqual(first["active_deploy_kw"], 100)
+        self.assertEqual(first["prior_scale"], 0.3)
+        self.assertEqual(first["prior_budget"], "geometry_floor")
+
+    def test_mixed_and_corrupt(self):
+        for old, new in [("gen=1", "gen=2"), ("dist_m=109", "dist_m=90"),
+                         ("prior_scale=1", "prior_scale=nan"), ("control=1", "control=0"),
+                         ("gate=eligible", "gate=grid"), ("row=2", "row=9")]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                self.load(trace(1).replace(old, new, 1))
+        with self.assertRaises(ValueError):
+            self.load(trace(1) + trace(1))
+        with self.assertRaises(ValueError):
+            self.load(trace(0).replace("prior_scale=1", "prior_scale=0.5"), 0)
+
+    def test_incomparable_runs(self):
+        stock = self.load(trace(0), 0)
+        for old, new in [("Test Circuit", "Other Circuit"), ("gear=5", "gear=4"),
+                         ("brake=0", "brake=0.5"), ("raw_mode=1", "raw_mode=3"),
+                         ("driver_id=-1", "driver_id=2"), ("dist_m=1", "dist_m=2")]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                compare(stock, self.load(trace(1).replace(old, new)))
+        # Gaps break command attribution even when the lap is otherwise usable.
+        active = self.load(trace(1).replace("t_s=0.1", "t_s=0.4").replace("t_s=0.2", "t_s=0.5"))
+        self.assertEqual(len(compare(stock, active)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

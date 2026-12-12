@@ -209,6 +209,9 @@ void unsupported_and_wrong_identity() {
     human.have &= ~SWOFTY_LIVE_HAVE_GEAR;
     assert(layers.apply(&api.table, human, 0.5f) == ers::LayerStatus::native);
     human = snapshot(0);
+    human.flags |= SWOFTY_LIVE_CAR_AI_DRIVING;
+    assert(layers.apply(&api.table, human, 0.5f) == ers::LayerStatus::native);
+    human = snapshot(0);
     for (const int gear : {-1, 0, 9}) {
         human.gear = gear;
         assert(layers.apply(&api.table, human, 0.5f) == ers::LayerStatus::native);
@@ -262,8 +265,14 @@ void removal_after_vehicle_change() {
     assert(api.tokens.empty() && replacement.cell(1, 3) == 0.25f);
     assert(layers.apply(&api.table, human, 0.5f) == ers::LayerStatus::active);
     api.cars.at(0) = nullptr;
-    assert(layers.clear(0));
-    assert(api.tokens.empty());
+    assert(!layers.clear(0));
+    assert(api.tokens.empty() && layers.status(0)==ers::LayerStatus::cleanup_pending);
+    const auto removals=api.removals;
+    api.cars.at(0)=&replacement;
+    assert(layers.apply(&api.table,human,0.5f)==ers::LayerStatus::cleanup_pending);
+    assert(api.tokens.empty() && api.removals==removals);
+    replacement.cell(1,3)=0.25f;
+    assert(layers.clear(0) && !layers.has_lease(0));
 }
 
 void partial_apply_and_cleanup() {

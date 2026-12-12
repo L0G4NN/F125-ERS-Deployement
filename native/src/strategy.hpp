@@ -123,6 +123,7 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
 
     const bool accelerating_straight=in.on_straight && in.throttle>=0.90 && in.brake<=0.02;
     const unsigned section=static_cast<unsigned>(in.position*bins);
+    bool using_stock_budget=false;
     if(!road)road=baseline;
     if(road && accelerating_straight) {
         // Straight geometry can be learned independently of energy. With geometry only, use
@@ -136,10 +137,21 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         if(plan.straight && (!std::isfinite(plan.straight->length_m) ||
            !std::isfinite(plan.straight->remaining_m) || !std::isfinite(plan.straight->horizon_s) ||
            plan.straight->horizon_s<=0))plan.straight.reset();
-        if(plan.straight && !plan.map) {
+        if(plan.straight && in.mode!=StrategyMode::charge) {
             auto& straight=*plan.straight;
-            straight.budget_j*=straight_share_to_finish(*road,in.position);
-            straight.target_w=std::min(straight.target_w,straight.budget_j/straight.horizon_s);
+            // A 1/16-lap bin can contain both a straight and heavy braking. Zero net
+            // drain there is not evidence that the straight needs zero assist. Keep
+            // its distance share of *present* charge even with a stock forecast.
+            const double share=straight_share_to_finish(*road,in.position) *
+                               std::max(0.,in.store_j-finish*in.capacity_j);
+            const bool use_share=!plan.map || share>straight.budget_j;
+            using_stock_budget=!use_share;
+            plan.budget_source=use_share && plan.map ? "geometry_floor" : "straight_budget";
+            if(use_share){
+                straight.budget_j=share;
+                const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
+                straight.target_w=std::min(in.native_max_deploy_w*band,share/straight.horizon_s);
+            }
         }
     }
 
@@ -163,9 +175,8 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
     double target=fallback;
     double reserve=finish;
     if(plan.straight) {
-        plan.budget_source="straight_budget";
         target=plan.straight->target_w/in.native_max_deploy_w;
-        if(plan.map && section+1<bins)reserve=minimum;
+        if(using_stock_budget && section+1<bins)reserve=minimum;
     } else if(plan.map) {
         const double observed=baseline->mean[section]*(section+1-in.position*bins);
         if(observed>0) {

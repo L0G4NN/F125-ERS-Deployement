@@ -85,7 +85,9 @@ public:
         controlled_lap |= p.controlled;
         if(span<0)return {}; // Keep the furthest observed point through small position jitter.
         previous=p;
-        if(span<=1e-8)return {};
+        // The final sample can be one floating-point step below 1, followed
+        // by exactly 0 on the new lap. Still close and open the two laps.
+        if(!wrap && span<=1e-8)return {};
         auto interp=[&](double x){return a.joules+(p.joules-a.joules)*(x-a.fraction)/span;};
         std::optional<LapEnergy> result;
         while(next&&next<=bins&&double(next)/bins<=end){boundary[next]=interp(double(next)/bins);++next;}
