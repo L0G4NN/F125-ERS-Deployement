@@ -223,7 +223,7 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         }
     }
 
-    if(plan.allocation){
+    if(priorities && plan.allocation){
         const auto& a=*plan.allocation;
         plan.budget_source="weighted_lap";
         plan.lap_budget_j=std::max(0.,in.store_j-in.capacity_j*finish+a.recovery_credit_j);
