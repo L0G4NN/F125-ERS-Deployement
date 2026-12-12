@@ -164,7 +164,8 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
                                std::max(0.,in.store_j-finish*in.capacity_j);
             const bool use_share=!plan.map || share>straight.budget_j;
             using_stock_budget=!use_share;
-            plan.budget_source=use_share && plan.map ? "geometry_floor" : "straight_budget";
+            plan.budget_source=road->count<minimum_forecast_laps ? "provisional_geometry" :
+                               use_share && plan.map ? "geometry_floor" : "straight_budget";
             if(use_share){
                 straight.budget_j=share;
                 const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
@@ -244,6 +245,10 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
             straight.target_w=std::max(straight.target_w,power);
         }
         target=plan.straight->target_w/in.native_max_deploy_w;
+        // A single pass can identify a straight but can miss later zones.
+        // Never let a provisional distance share suppress available assist.
+        if(road && road->count<minimum_forecast_laps)
+            target=std::max(target,fallback);
         if(using_stock_budget && section+1<bins)reserve=minimum;
     } else if(plan.map) {
         const double observed=baseline->mean[section]*(section+1-in.position*bins);

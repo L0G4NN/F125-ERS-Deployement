@@ -75,7 +75,7 @@
       "id": "trace_enabled",
       "type": "toggle",
       "label": "Record controller-rate ERS trace",
-      "description": "Write up to 6000 samples from one vehicle to loader.log. Toggle off and on between captures.",
+      "description": "Write up to 144000 samples from one vehicle to loader.log. Toggle off and on between captures.",
       "default": false,
       "binds": "native"
     },

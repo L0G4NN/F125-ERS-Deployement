@@ -239,7 +239,7 @@ void test_assist(){
     player_store=ai_store=3.6e6f;
     raw_mode=mfd_index=1;
     advance(2);
-    assert(player_cells.mode[1]==0.90f && ai_cells.mode[3]==0.90f);
+    assert(player_cells.mode[1]==1.f && ai_cells.mode[3]==1.f);
     raw_mode=2;
     advance(1);
     assert(player_cells.mode[1]==0.5f && player_cells.mode[2]==1.f);
@@ -270,10 +270,10 @@ void test_assist(){
     advance(4);
     assert(player_cells.mode[1]==-0.18f && tokens.empty());
     advance(1);
-    assert(player_cells.mode[1]==0.90f);
+    assert(player_cells.mode[1]==1.f);
     harvest_w=0;
     advance(2);
-    assert(player_cells.mode[1]==0.90f);
+    assert(player_cells.mode[1]==1.f);
     raw_mode=2;
     advance(1);
     assert(tokens.empty() && player_cells.mode[1]==-0.18f);
@@ -620,15 +620,15 @@ void test_trace() {
     assert(trace_rows==5);
     trace_vehicle=-1;
     advance(6000);
-    assert(trace_rows==6000 && has("row=6000 "));
+    assert(trace_rows==6005 && has("row=6005 "));
     fire(SWOFTY_EVENT_SESSION_START);
     advance(2);
-    assert(trace_rows==6000);
+    assert(trace_rows==6007);
     trace_enabled=false;
     advance(1);
     trace_enabled=true;
     advance(1);
-    assert(trace_rows==6001 && has("row=1 t_s=0.000"));
+    assert(trace_rows==6008 && has("row=1 t_s=0.000"));
     fire(SWOFTY_EVENT_SESSION_END);
     trace_enabled=false;
 }

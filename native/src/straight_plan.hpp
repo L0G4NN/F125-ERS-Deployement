@@ -10,7 +10,7 @@ struct StraightPlan {
 inline std::optional<StraightPlan> plan_straight(const EnergyStats& stats,const ProfileMap& map,
     double pos,double lap_m,double speed_mps,double store,double capacity,
     double low,double high,double finish,double max_power_w,bool on_straight){
-    if(!on_straight || stats.count<minimum_forecast_laps || !std::isfinite(pos) || pos<0 || pos>=1 ||
+    if(!on_straight || stats.count==0 || !std::isfinite(pos) || pos<0 || pos>=1 ||
        !std::isfinite(lap_m) || lap_m<=0 || !std::isfinite(speed_mps) || speed_mps<=0 ||
        !std::isfinite(max_power_w) || max_power_w<=0 || !(0<=low && low<high && high<=1) ||
        !std::isfinite(capacity) || capacity<=0 || !(0<=store && store<=capacity) ||

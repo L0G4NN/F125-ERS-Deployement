@@ -39,6 +39,16 @@ struct StraightAssist {
         if(mode==StrategyMode::qualify)return 1.f;
         // Spend more when the store is near saturation. Use a few discrete levels
         // to keep the core from flushing every vehicle table on each sample.
+        // Front-load the request before native high-speed recovery begins.
+        // Re-evaluate available seconds at each poll, including on downhill runs.
+        const double seconds=surplus/max_w;
+        const double kmh=speed*3.6;
+        if(kmh>=330)return 0.f;
+        if(kmh>=230 && seconds>=2.){
+            const float demand=seconds>=3. ? 1.f : 0.85f;
+            const float taper=kmh<305 ? 1.f : kmh<320 ? 0.90f : 0.75f;
+            return std::min(demand,taper);
+        }
         if(plan.soc>=plan.setpoints.maximum)return 0.90f;
         if(plan.soc>=plan.setpoints.finish+0.35)return 0.75f;
         return 0.60f;

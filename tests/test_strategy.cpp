@@ -102,7 +102,13 @@ int main() {
     road.straight_votes.fill(0);
     for(unsigned i=0;i<8;++i)road.straight_votes[i]=2;
     in.store_j=2e6;
-    assert(!plan(StrategyMode::race,nullptr,&road).straight);
+    for(unsigned count:{1u,2u}){
+        road.count=count;
+        for(unsigned i=0;i<8;++i)road.straight_votes[i]=count;
+        auto early=plan(StrategyMode::race,nullptr,&road);
+        assert(early.straight && !early.map && !early.allocation);
+        assert(std::string_view(early.budget_source)=="provisional_geometry");
+    }
     road.count=3;
     road.mean.fill(-100000); // Geometry-only history may include controlled net energy.
     const auto short_straight=plan(StrategyMode::race,nullptr,&road);

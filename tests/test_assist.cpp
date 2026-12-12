@@ -2,6 +2,15 @@
 #include <cassert>
 using namespace ers;
 int main(){
+    // Austria lap 8, native Medium with 61% charge and full throttle.
+    auto race=plan_strategy({StrategyMode::race,{},.205,4323.5,82,2440000,4e6,0,350000,1,0,.1,true},nullptr);
+    assert(race);
+    auto request=[&](double kmh){
+        return StraightAssist::floor(StrategyMode::race,*race,true,kmh/3.6,1,4e6,350000);
+    };
+    assert(request(295)==1.f && request(310)==.90f && request(325)==.75f && request(335)==0);
+    race->reserve_limited=true;
+    assert(request(295)==0);
     StraightAssist monitor;
     monitor.select(7,1);
     for(int n=0;n<58;++n)
@@ -21,7 +30,7 @@ int main(){
             auto floor=StraightAssist::floor(mode,*p,true,80,1,4e6,350000);
             assert(floor>=0 && floor<=1);
             if(mode==StrategyMode::charge || pct<=23 || p->scale<1)assert(floor==0);
-            if(pct==90)assert(floor==(mode==StrategyMode::charge?0.f:mode==StrategyMode::race?.90f:1.f));
+            if(pct==90)assert(floor==(mode==StrategyMode::charge?0.f:1.f));
             assert(!StraightAssist::floor(mode,*p,false,80,1,4e6,350000));
             assert(!StraightAssist::floor(mode,*p,true,80,.85,4e6,350000));
             assert(!StraightAssist::floor(mode,*p,true,35,1,4e6,350000));

@@ -75,7 +75,7 @@ double last_track_length_m=0;
 uint32_t last_session_type=0;
 double tick_elapsed=0, log_elapsed=0, fresh_elapsed=0;
 constexpr double poll_interval=0.1;
-constexpr unsigned trace_limit=6000;
+constexpr unsigned trace_limit=144000;
 unsigned trace_rows=0;
 std::chrono::steady_clock::time_point trace_start;
 
@@ -409,6 +409,9 @@ void frame(double dt, void*) {
                 c->throttle,c->ers_capacity,c->ers_max_deploy) : 0.f;
             layers.apply(ops,*c,scale,floor,straights[id].reported);
         }else layers.clear(id);
+        if(!gate && prior_floor>0 && straights[id].recovery_s>=1.0 && straights[id].recovery_s-step<1.0)
+            swofty::log("[adaptive-ers-recovery] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f harvest_kw=%.1f prior_floor=%.2f gear=%d mode=%d",
+                        id,c->lap,c->lap_m,c->speed*3.6,c->ers_harvest_k/1000.,prior_floor,int(c->gear),int(c->ers_mode));
         if(clipping)swofty::log("[adaptive-ers-clip] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f soc_pct=%.1f harvest_kw=%.1f prior_floor=%.2f layer=%s gate=%s",
             id,c->lap,c->lap_m,c->speed*3.6,100.*strategy->soc,c->ers_harvest_k/1000.,prior_floor,
             ers::name(layers.status(id)),gate?gate:"eligible");
