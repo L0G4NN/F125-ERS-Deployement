@@ -1,5 +1,7 @@
 #pragma once
+#include "priority.hpp"
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -7,20 +9,25 @@
 namespace ers {
 // Observed battery change, NOT unconstrained demand; never used as a write command.
 constexpr unsigned bins=16;
-struct EnergyPoint { int lap, raw_mode; double fraction, joules, capacity, dt; };
+struct EnergyPoint { int lap, raw_mode; double fraction, joules, capacity, dt; bool on_straight{}, controlled{};
+    double throttle{},brake{},deploy_w{},max_w{};
+};
 struct LapEnergy {
     int lap, raw_mode;
     std::array<double,bins> net_j{};
+    std::bitset<road_cells> straight_cells{};
     double finish_store_j{};
     std::optional<double> finish_error_j{}; // prior model's prediction minus this lap's observed finish
+    bool controlled{};
 };
 struct EnergyForecast { double minimum_j, finish_j; };
-constexpr unsigned minimum_forecast_laps=3;
 struct EnergyStats {
     unsigned count{}; std::array<double,bins> mean{}, m2{};
+    std::array<uint16_t,road_cells> straight_votes{};
     void add(const LapEnergy& lap) {
         if(count>=1000)return;
         ++count;
+        for(unsigned i=0;i<road_cells;++i)straight_votes[i]+=lap.straight_cells[i];
         for(unsigned i=0;i<bins;++i){double delta=lap.net_j[i]-mean[i];mean[i]+=delta/count;m2[i]+=delta*(lap.net_j[i]-mean[i]);}
     }
     std::optional<EnergyForecast> forecast(double fraction, double store, double capacity) const {
@@ -44,11 +51,27 @@ class Learner {
     std::array<double,bins+1> boundary{};
     std::optional<double> reference_capacity;
     double start_capacity{};
+    bool controlled_lap{};
+    OpportunityLap opportunities;
+    std::bitset<road_cells> straight_cells;
+    void record_road(double begin,double end,bool straight){
+        // Assign each cell once where its midpoint is crossed.
+        int first=std::max(0,int(std::floor(begin*road_cells-0.5))+1);
+        for(int i=first;i<int(road_cells)&&(i+0.5)/road_cells<=end;++i)
+            straight_cells.set(i,straight);
+    }
     unsigned next=0; // 0 means waiting for an observed lap crossing
 public:
-    std::array<EnergyStats,4> modes{};
+    std::array<EnergyStats,4> modes{}, stock_modes{};
+    std::array<PriorityProfile,4> priorities{};
     void interrupt(){previous.reset();next=0;}
-    void reset(){interrupt();reference_capacity.reset();modes={};}
+    void reset(){
+        interrupt();
+        reference_capacity.reset();
+        modes={};
+        stock_modes={};
+        for(auto& profile:priorities)profile.reset();
+    }
     std::optional<LapEnergy> feed(EnergyPoint p){
         if(p.lap<0||p.raw_mode<0||p.raw_mode>3||!std::isfinite(p.fraction)||p.fraction<0||p.fraction>=1||!std::isfinite(p.joules)||!std::isfinite(p.capacity)||p.capacity<=0||p.joules<0||p.joules>p.capacity||!std::isfinite(p.dt)||p.dt<=0||p.dt>0.3){interrupt();return {};}
         // Keep every lap backing a forecast on the same battery capacity, including across mode changes.
@@ -66,23 +89,42 @@ public:
         if(p.raw_mode!=a.raw_mode||std::abs(p.capacity-a.capacity)>1){
             next=0;previous=p;return {};
         }
+        // A layer in the interval ending at this sample disqualifies its lap as a stock baseline.
+        // An interval straddling the timing line can affect both laps.
+        controlled_lap |= p.controlled;
         if(span<0)return {}; // Keep the furthest observed point through small position jitter.
         previous=p;
-        if(span<=1e-8)return {};
+        // The final sample can be one floating-point step below 1, followed
+        // by exactly 0 on the new lap. Still close and open the two laps.
+        if(!wrap && span<=1e-8)return {};
         auto interp=[&](double x){return a.joules+(p.joules-a.joules)*(x-a.fraction)/span;};
         std::optional<LapEnergy> result;
         while(next&&next<=bins&&double(next)/bins<=end){boundary[next]=interp(double(next)/bins);++next;}
+        const auto record=[&](double begin,double finish){
+            record_road(begin,finish,a.on_straight && p.on_straight);
+            opportunities.record(begin,finish,span,p.dt,a.throttle,a.brake,p.joules-a.joules,
+                                 p.deploy_w,p.max_w,p.controlled);
+        };
+        if(next)record(a.fraction,std::min(1.,end));
         if(wrap){
             if(next==bins+1){
                 LapEnergy lap{a.lap,a.raw_mode};
                 for(unsigned i=0;i<bins;++i)lap.net_j[i]=boundary[i]-boundary[i+1];
+                lap.straight_cells=straight_cells;
                 lap.finish_store_j=boundary.back();
+                lap.controlled=controlled_lap;
                 auto& stats=modes[a.raw_mode];
                 if(auto prior=stats.forecast(0,boundary.front(),start_capacity))
                     lap.finish_error_j=prior->finish_j-boundary.back();
                 stats.add(lap);
+                priorities[a.raw_mode].add(opportunities,stats.straight_votes,stats.count);
+                if(!lap.controlled)stock_modes[a.raw_mode].add(lap);
                 result=lap;
             }
+            straight_cells.reset();
+            controlled_lap=p.controlled;
+            opportunities={};
+            record(0.,p.fraction);
             boundary[0]=interp(1.);
             start_capacity=a.capacity+(p.capacity-a.capacity)*(1.-a.fraction)/span;
             next=1;

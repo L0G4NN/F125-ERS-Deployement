@@ -1,5 +1,7 @@
 # ERS actuator investigation — development note
 
+This note records the pre-0.7 investigation. Version 0.7 uses the tagged 1.10.93 core's named, reversible gear-cell layers. The live table reports version 5 and supports the layer functions from version 2. The current implementation checks the field, car identity and readback at runtime. See the [current behaviour](../README.md#what-the-addon-changes).
+
 The current Swofty SDK header `packages/sdk/include/swofty_api.h` documents ERS car-operations fields: maximum deployment power (W), per-lap deployment/harvest limits (J), harvest efficiency, per-mode/per-gear deployment fractions and scale layers. The comments say the game reads the power-unit fields every step and maps raw modes 0 none, 1 medium, 2 overtake, 3 hotlap. This is more specific than a generic memory-write interface. It does not establish a supported instantaneous command for a single zone or prove AI parity. The header comment refers to version 7 fields, so runtime table capability and installed SDK release must be checked; do not infer support from compile-time constants alone.
 
 Before active control:

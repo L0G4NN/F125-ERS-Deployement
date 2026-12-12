@@ -52,7 +52,7 @@ inline Decision evaluate(State& state,const Sample& s,const Profile* p,const Set
     auto stop=[&](Reason r,double d=0.){state.dwell=0;return Decision{r,d,0};};
     if(!s.valid||!s.active||!std::isfinite(s.dt)||s.dt<=0||s.dt>0.25||!std::isfinite(s.pos)||s.pos<0||s.pos>=1||s.lap<0||
        !std::isfinite(s.store_j)||!std::isfinite(s.capacity_j)||s.capacity_j<=0||s.store_j<0||s.store_j>s.capacity_j||
-       !std::isfinite(s.deploy_w)||!std::isfinite(s.max_deploy_w)||s.deploy_w<0||s.max_deploy_w<=0||
+       !std::isfinite(s.deploy_w)||!std::isfinite(s.max_deploy_w)||s.max_deploy_w<=0||
        !std::isfinite(s.throttle)||!std::isfinite(s.brake)||s.throttle<0||s.throttle>1||s.brake<0||s.brake>1) {state={};return stop(Reason::invalid);}
     if(state.lap>=0) {
         const int laps=s.lap-state.lap;

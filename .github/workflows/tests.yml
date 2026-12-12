@@ -15,18 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check out Swofty SDK headers
-        if: runner.os == 'Windows'
         uses: actions/checkout@v4
         with:
           repository: Swofty-Developments/SwoftyLauncher
-          ref: ccb0c7c429f8321ae1924cbc6b9e6a69ced8422c
+          ref: 1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d # v1.10.93
           path: sdk
           sparse-checkout: packages/sdk/include
           persist-credentials: false
       - if: runner.os == 'Windows'
         run: cmake -S . -B build -T ClangCL -DSWOFTY_SDK_INCLUDE=sdk/packages/sdk/include
       - if: runner.os != 'Windows'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSWOFTY_SDK_INCLUDE=sdk/packages/sdk/include
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
       - name: Stage tested Windows addon
@@ -46,3 +45,32 @@ jobs:
           name: Adaptive-ERS-2026-${{ env.addon_version }}-preview
           path: package/
           if-no-files-found: error
+
+  release_080:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Adaptive-ERS-2026-0.8.0-preview
+          merge-multiple: true
+          path: package
+      - name: Publish tested 0.8.0 preview once
+        if: hashFiles('package/swofty.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if gh release view v0.8.0-preview >/dev/null 2>&1; then exit 0; fi
+          cd package
+          test -s native/adaptive_ers.dll
+          test -f profiles/track_profiles.txt
+          jq -e '.version == "0.8.0"' swofty.json
+          zip -r ../Adaptive-ERS-2026-0.8.0-preview.zip swofty.json native profiles
+          cd ..
+          unzip -t Adaptive-ERS-2026-0.8.0-preview.zip
+          gh release create v0.8.0-preview Adaptive-ERS-2026-0.8.0-preview.zip --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.8.0 preview" --notes 'Offline single-player only. Shared corner and straight energy budget, revised recovery learning and gear restoration. Install the Adaptive-ERS ZIP with Swofty Launcher 1.10.86 or newer and enable Adaptive ERS 2026. Player and AI adjustments default on. In-game pace and Boost interaction remain unverified.'

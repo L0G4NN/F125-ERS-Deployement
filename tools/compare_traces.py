@@ -1,0 +1,133 @@
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 or 0.8.0 loader logs."""
+import argparse
+import csv
+import math
+import statistics
+from bisect import bisect_left
+from pathlib import Path
+
+MARKER = "[adaptive-ers-trace] "
+IDENTITY = "track track_m session car participant driver_id player ai capacity_j".split()
+NUMBERS = "t_s dist_m speed_mps soc_pct deploy_w harvest_k_w throttle brake prior_scale applied_scale".split()
+
+
+def read_lap(path, lap, control):
+    """Read one continuous lap (or part of it). Reject ambiguous captures."""
+    rows = []
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for number, line in enumerate(stream, 1):
+            if MARKER not in line:
+                continue
+            text, _, track = line.split(MARKER, 1)[1].partition(" track=")
+            fields = dict(pair.split("=", 1) for pair in text.split() if "=" in pair)
+            if fields.get("lap") != str(lap):
+                continue
+            fields["track"] = track.strip()
+            try:
+                if not fields["track"]:
+                    raise ValueError("missing track (use complete 0.7.1 or 0.8.0 trace lines)")
+                if fields["control"] != str(control):
+                    raise ValueError("unexpected Apply ERS strategies setting")
+                for key in NUMBERS:
+                    fields[key] = float(fields[key])
+                    if not math.isfinite(fields[key]):
+                        raise ValueError(f"unknown {key}")
+                for key in ("row", "seq", "gen", "gear", "gear_known", "raw_mode"):
+                    fields[key] = int(fields[key])
+                fields["identity"] = tuple(fields[k] for k in IDENTITY)
+                if not 0 <= fields["dist_m"] <= float(fields["track_m"]):
+                    raise ValueError("invalid lap distance")
+                if not 0 <= fields["prior_scale"] <= 1 or not 0 <= fields["applied_scale"] <= 1:
+                    raise ValueError("invalid layer scale")
+                if not control and (fields["prior_scale"] != 1 or fields["applied_scale"] != 1
+                                    or fields["layer"] != "native" or fields["gate"] != "stock"):
+                    raise ValueError("stock capture contains a deployment adjustment")
+                if control and fields["gate"] in {"grid", "no_car_ops", "lifecycle"}:
+                    raise ValueError(f"control blocked by {fields['gate']}")
+                if fields["layer"] in {"cleanup_pending", "apply_failed", "identity_mismatch", "unavailable"}:
+                    raise ValueError(f"unconfirmed deployment state {fields['layer']}")
+                if not fields["budget"] or not fields["strategy"]:
+                    raise ValueError("missing decision")
+                if rows:
+                    prev = rows[-1]
+                    if (fields["identity"] != prev["identity"] or fields["gen"] != prev["gen"]
+                            or fields["row"] != prev["row"] + 1 or fields["seq"] <= prev["seq"]
+                            or fields["t_s"] < prev["t_s"] or fields["dist_m"] < prev["dist_m"]):
+                        raise ValueError("ambiguous lap, identity change or rewind")
+            except (KeyError, ValueError) as error:
+                raise ValueError(f"{path} line {number} — {error}") from error
+            rows.append(fields)
+    if len(rows) < 2:
+        raise ValueError(f"{path} needs at least two trace rows on lap {lap}")
+    return rows
+
+
+def stable(previous, current):
+    # The current sample sees the prior command. Avoid shifts, gaps and mode changes.
+    return (current["t_s"] - previous["t_s"] <= 0.25
+            and previous["gear"] == current["gear"] and current["gear"] in range(1, 9)
+            and previous["raw_mode"] == current["raw_mode"] and current["raw_mode"] in (1, 3)
+            and previous["strategy"] == current["strategy"]
+            and previous["applied_scale"] == current["prior_scale"]
+            and all(p["gear_known"] and p["throttle"] >= .9 and p["brake"] <= .02
+                    and p["gate"] in {"eligible", "stock", "negative_power"} for p in (previous, current)))
+
+
+def compare(stock, active):
+    if stock[0]["identity"] != active[0]["identity"]:
+        raise ValueError("different track, session type, car, driver, role or battery capacity")
+    distances = [p["dist_m"] for p in stock]
+    pairs = []
+    for previous, current in zip(active, active[1:]):
+        if not stable(previous, current):
+            continue
+        at = current["dist_m"]
+        right = bisect_left(distances, at)
+        candidates = [i for i in (right - 1, right) if 0 <= i < len(stock)]
+        i = min(candidates, key=lambda j: abs(distances[j] - at))
+        reference = stock[i]
+        if (i == 0 or abs(distances[i] - at) > 10 or not stable(stock[i - 1], reference)
+                or current["gear"] != reference["gear"] or current["raw_mode"] != reference["raw_mode"]):
+            continue
+        pairs.append(dict(
+            dist_m=at, stock_dist_m=reference["dist_m"], gear=current["gear"], raw_mode=current["raw_mode"],
+            stock_kmh=round(reference["speed_mps"] * 3.6, 2), active_kmh=round(current["speed_mps"] * 3.6, 2),
+            delta_kmh=round((current["speed_mps"] - reference["speed_mps"]) * 3.6, 2),
+            stock_soc_pct=reference["soc_pct"], active_soc_pct=current["soc_pct"],
+            stock_deploy_kw=reference["deploy_w"] / 1000, active_deploy_kw=current["deploy_w"] / 1000,
+            stock_harvest_k_kw=reference["harvest_k_w"] / 1000, active_harvest_k_kw=current["harvest_k_w"] / 1000,
+            prior_scale=current["prior_scale"], prior_budget=previous["budget"], strategy=previous["strategy"]))
+    if not pairs:
+        raise ValueError("no matching full-throttle samples within 10 m in the same gear and native mode")
+    return pairs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stock", type=Path)
+    parser.add_argument("active", type=Path)
+    parser.add_argument("--lap", required=True, type=int, help="lap number in the stock log, also used for active by default")
+    parser.add_argument("--active-lap", type=int)
+    parser.add_argument("--csv", type=Path, help="create a new CSV with the matched samples")
+    args = parser.parse_args()
+    try:
+        lap = args.active_lap if args.active_lap is not None else args.lap
+        pairs = compare(read_lap(args.stock, args.lap, 0), read_lap(args.active, lap, 1))
+        if args.csv:
+            with args.csv.open("x", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(pairs[0]))
+                writer.writeheader()
+                writer.writerows(pairs)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    worst = min(pairs, key=lambda p: p["delta_kmh"])
+    median = statistics.median(p["delta_kmh"] for p in pairs)
+    print(f"{len(pairs)} matched samples. Median speed difference (active minus stock) {median:+.2f} km/h.")
+    print(f"Lowest difference {worst['delta_kmh']:+.2f} km/h at {worst['dist_m']:.1f} m, "
+          f"active SOC {worst['active_soc_pct']:.1f}%, prior scale {worst['prior_scale']:.0%} "
+          f"({worst['strategy']}, {worst['prior_budget']}).")
+    print("These are sample comparisons. Check traffic, Boost, tyres, fuel and entry speed before attributing a loss.")
+
+
+if __name__ == "__main__":
+    main()

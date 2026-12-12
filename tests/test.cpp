@@ -31,6 +31,11 @@ int main(){
     a={};s.pos=0.6;assert(evaluate(a,s,p,cfg).reason==Reason::protected_zone);
     s.pos=0.2;assert(evaluate(a,s,p,cfg).reason==Reason::invalid); // rewind
     s.brake=0.2;assert(evaluate(a,s,p,cfg).reason==Reason::protected_zone);s.brake=0;
+    s.deploy_w=-50000; // Signed power can be reported during native recovery.
+    assert(evaluate(a,s,p,cfg).reason==Reason::protected_zone);
+    s.deploy_w=std::numeric_limits<double>::quiet_NaN();
+    assert(evaluate(a,s,p,cfg).reason==Reason::invalid);
+    s.deploy_w=300000;
     s.active=false;assert(evaluate(a,s,p,cfg).reason==Reason::invalid);s.active=true;
     s.store_j=std::numeric_limits<double>::quiet_NaN();assert(evaluate(a,s,p,cfg).reason==Reason::invalid);
     s.store_j=800000;s.dt=0.5;assert(evaluate(a,s,p,cfg).reason==Reason::invalid);

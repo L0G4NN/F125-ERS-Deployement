@@ -1,4 +1,4 @@
-# No real circuit forecast is calibrated yet. Empty means native-only.
+# Optional calibration for the medium-mode shadow diagnostic. The MFD strategies learn in game.
 # TrackKey LengthMetres Mode(none|medium|overtake|hotlap) StartFraction EndFraction Priority ExpectedNetJoules
 # Example (synthetic; deliberately not a real track key):
 # synthetic_test 5000 medium 0.0 0.3 0.2 400000

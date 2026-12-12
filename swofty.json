@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
-  "name": "Adaptive ERS 2026 (Observation Preview)",
-  "version": "0.5.0",
+  "name": "Adaptive ERS 2026",
+  "version": "0.8.0",
   "author": "L0G4NN",
   "kind": [
     "native"
   ],
   "compat": {
-    "game": "f1_25"
+    "game": "f1_25",
+    "launcher": ">=1.10.86"
   },
   "requires": [
     {
@@ -19,18 +20,38 @@
   "experimental_features": [
     "telemetry"
   ],
+  "hud": {
+    "mfd_rows": [
+      {
+        "id": "ers_strategy",
+        "page": "car_settings",
+        "label": "ERS STRATEGY",
+        "values": ["CHARGE", "RACE", "QUALIFY"],
+        "default": 1
+      }
+    ]
+  },
   "options": [
     {
       "id": "observe",
       "type": "toggle",
-      "label": "Observe ERS telemetry",
+      "label": "Enable adaptive ERS and telemetry",
+      "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "apply_strategy",
+      "type": "toggle",
+      "label": "Apply ERS strategies",
+      "description": "Scale eligible native deployment for the selected player strategy and included AI. Turn off to record stock laps and compare predictions.",
       "default": true,
       "binds": "native"
     },
     {
       "id": "include_ai",
       "type": "toggle",
-      "label": "Include AI telemetry",
+      "label": "Include AI drivers",
+      "description": "Record opponents and let each AI manage its own strategy when control is enabled.",
       "default": true,
       "binds": "native"
     },
@@ -40,6 +61,25 @@
       "label": "Learn observed lap energy",
       "description": "Forecast minimum and finish-line battery charge after three complete laps for the same car and raw ERS mode.",
       "default": true,
+      "binds": "native"
+    },
+    {
+      "id": "trace_enabled",
+      "type": "toggle",
+      "label": "Record controller-rate ERS trace",
+      "description": "Write up to 6000 samples from one vehicle to loader.log. Toggle off and on between captures.",
+      "default": false,
+      "binds": "native"
+    },
+    {
+      "id": "trace_vehicle",
+      "type": "slider",
+      "label": "Trace vehicle ID (-1 for player)",
+      "description": "For an opponent, enable Include AI drivers and use its car ID from loader.log.",
+      "min": -1,
+      "max": 31,
+      "step": 1,
+      "default": -1,
       "binds": "native"
     },
     {
@@ -54,7 +94,7 @@
       "id": "shadow_medium_assumption",
       "type": "toggle",
       "label": "Experimental medium-mode shadow simulation",
-      "description": "Hypothetical only; assumes raw mode 1 is medium and no boost is active. Never writes to the game.",
+      "description": "Log the manual-profile estimate assuming Medium and inactive Boost. The Apply ERS strategies option controls deployment.",
       "default": false,
       "binds": "native"
     },
@@ -86,6 +126,16 @@
       "max": 100,
       "step": 5,
       "default": 30,
+      "binds": "native"
+    },
+    {
+      "id": "max_soc_percent",
+      "type": "slider",
+      "label": "Maximum planned SOC (%)",
+      "min": 55,
+      "max": 100,
+      "step": 5,
+      "default": 80,
       "binds": "native"
     }
   ],
