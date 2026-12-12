@@ -1,4 +1,4 @@
-"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.10.0 loader logs."""
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.11.0 loader logs."""
 import argparse
 import csv
 import math
@@ -25,7 +25,7 @@ def read_lap(path, lap, control):
             fields["track"] = track.strip()
             try:
                 if not fields["track"]:
-                    raise ValueError("missing track (use complete 0.7.1 through 0.10.0 trace lines)")
+                    raise ValueError("missing track (use complete 0.7.1 through 0.11.0 trace lines)")
                 if fields["control"] != str(control):
                     raise ValueError("unexpected Apply ERS strategies setting")
                 for key in NUMBERS:
@@ -78,6 +78,23 @@ def stable(previous, current):
                     and p["gate"] in {"eligible", "stock", "negative_power"} for p in (previous, current)))
 
 
+def power_fields(previous, current):
+    # Align the verified command at t-1 with the measurement at t.
+    def value(row, name):
+        number = float(row.get(name, "nan"))
+        return number if math.isfinite(number) else None
+
+    maximum = value(previous, "max_w")
+    planner = value(previous, "planner_w")
+    cell = value(previous, "applied_cell")
+    nominal = maximum * cell if maximum and cell is not None and cell > 0 else None
+    return dict(prior_base_cell=value(previous, "base_cell"), prior_applied_cell=cell,
+                prior_target_soc_pct=value(previous, "target_soc_pct"),
+                prior_planner_kw=None if planner is None else planner / 1000,
+                prior_nominal_kw=None if nominal is None else nominal / 1000,
+                delivered_fraction=None if not nominal else current["deploy_w"] / nominal)
+
+
 def compare(stock, active):
     if stock[0]["identity"] != active[0]["identity"]:
         raise ValueError("different track, session type, car, driver, role or battery capacity")
@@ -101,7 +118,8 @@ def compare(stock, active):
             stock_soc_pct=reference["soc_pct"], active_soc_pct=current["soc_pct"],
             stock_deploy_kw=reference["deploy_w"] / 1000, active_deploy_kw=current["deploy_w"] / 1000,
             stock_harvest_k_kw=reference["harvest_k_w"] / 1000, active_harvest_k_kw=current["harvest_k_w"] / 1000,
-            prior_scale=current["prior_scale"], prior_floor=current.get("prior_floor", 0), prior_budget=previous["budget"], strategy=previous["strategy"]))
+            prior_scale=current["prior_scale"], prior_floor=current.get("prior_floor", 0), prior_budget=previous["budget"], strategy=previous["strategy"],
+            **power_fields(previous, current)))
     if not pairs:
         raise ValueError("no matching full-throttle samples within 10 m in the same gear and native mode")
     return pairs
@@ -131,6 +149,11 @@ def main():
     print(f"Lowest difference {worst['delta_kmh']:+.2f} km/h at {worst['dist_m']:.1f} m, "
           f"active SOC {worst['active_soc_pct']:.1f}%, prior scale {worst['prior_scale']:.0%} "
           f"({worst['strategy']}, {worst['prior_budget']}).")
+    full = [p for p in pairs if p["prior_applied_cell"] == 1 and p["prior_nominal_kw"]]
+    if full:
+        print(f"{len(full)} matched full-cell samples. Median nominal power "
+              f"{statistics.median(p['prior_nominal_kw'] for p in full):.1f} kW, "
+              f"median delivered {statistics.median(p['active_deploy_kw'] for p in full):.1f} kW.")
     print("These are sample comparisons. Check traffic, Boost, tyres, fuel and entry speed before attributing a loss.")
 
 

@@ -39,7 +39,7 @@ class DeploymentLayers {
         const void* handle{};
         uint32_t participant{}, field{}, token{};
         uint8_t driver_flags{};
-        float scale{1}, floor{};
+        float scale{1}, floor{}, original{};
         std::optional<float> written;
         bool removing{};
     };
@@ -139,6 +139,13 @@ public:
         return status(vehicle)==LayerStatus::active ? slots_[vehicle].lease.floor : 0.f;
     }
 
+    // A verified active layer is the only source of paired before/after readings.
+    float gear_fraction(uint32_t vehicle, bool original) const {
+        if(status(vehicle)!=LayerStatus::active)return std::numeric_limits<float>::quiet_NaN();
+        const auto& lease=slots_[vehicle].lease;
+        return original ? lease.original : lease.written.value_or(std::numeric_limits<float>::quiet_NaN());
+    }
+
     bool clear(uint32_t vehicle) {
         if (vehicle >= slots_.size()) return false;
         auto& slot = slots_[vehicle];
@@ -184,7 +191,7 @@ public:
         const bool safety_car = (car.have & SWOFTY_LIVE_HAVE_GARAGE) && car.garage == SWOFTY_LIVE_GARAGE_SAFETY_CAR;
         if ((car.have & required) != required || !(car.flags & SWOFTY_LIVE_CAR_RACER) || !driver || driver == driver_mask ||
             safety_car || (car.ers_mode != 1 && car.ers_mode != 3) || car.gear < 1 || car.gear > 8 || (scale == 1 && floor == 0) ||
-            !(floor >= 0 && floor <= 1) || (floor > 0 && scale != 1) ||
+            !(floor >= 0 && floor <= scale) ||
             !std::isfinite(scale) || scale < 0 || scale > 1)
             return fallback(vehicle, LayerStatus::native);
         if (!available(ops)) return fallback(vehicle, LayerStatus::unavailable);
@@ -199,9 +206,20 @@ public:
 
         const uint32_t id = field(ops, car.ers_mode, car.gear);
         if (!id) return fallback(vehicle, LayerStatus::unavailable);
-        if (lease.ops && !lease.removing && lease.field == id && lease.scale == scale && lease.floor == floor) {
+        // Avoid removing and re-registering a layer when a different pair of
+        // requests resolves to the same value and operation on the same cell.
+        const bool continuing = lease.ops && !lease.removing && lease.field==id && lease.floor>0;
+        const bool same_command = (lease.scale==scale && lease.floor==floor) ||
+            (continuing && floor>0 && lease.written &&
+             std::max(lease.original*scale,floor)==*lease.written &&
+             (lease.floor>lease.original*lease.scale)==(floor>lease.original*scale));
+        if (lease.ops && !lease.removing && lease.field == id && same_command) {
             const auto current = read_cell(ops, vehicle, handle, id);
-            if (current && lease.written && same_cell(*current, *lease.written)) return slot.status;
+            if (current && lease.written && same_cell(*current, *lease.written)) {
+                lease.scale=scale;
+                lease.floor=floor;
+                return slot.status;
+            }
             // A reset may reapply a zero multiplier to a newly negative native
             // cell. Keep its negative-zero write visible to deferred cleanup.
             if (current && scale == 0 && *current == 0) lease.written = current;
@@ -209,7 +227,6 @@ public:
         }
         // Once a floor takes effect, recovery may stop. Keep permission only
         // while replacing that same live floor on the same identity and gear.
-        const bool continuing = lease.ops && !lease.removing && lease.field==id && lease.floor>0;
         if (!clear(vehicle)) return slot.status;
 
         const auto base = read_cell(ops, vehicle, handle, id);
@@ -217,7 +234,7 @@ public:
         if ((*base <= 0 && floor == 0) || (*base < 0 && !sustained_recovery && !continuing))
             return fallback(vehicle, LayerStatus::no_positive_cell);
         // SET can lift a weak or signed cell where multiplication cannot.
-        // Leave any stronger native value untouched.
+        // Retain the larger of the scaled cell and the energy-limited floor.
         const float target = std::max(*base * scale, floor);
         if (target == *base)
             return fallback(vehicle, LayerStatus::native);
@@ -225,14 +242,15 @@ public:
             return fallback(vehicle, LayerStatus::identity_mismatch);
 
         uint32_t token = 0;
-        const int result = ops->layer(owner, vehicle, id, floor > 0 ? SWOFTY_CAR_OP_SET : SWOFTY_CAR_OP_SCALE,
-                                      floor > 0 ? floor : scale, 0, &token);
+        const bool lift=floor>0 && floor>*base*scale;
+        const int result = ops->layer(owner, vehicle, id, lift ? SWOFTY_CAR_OP_SET : SWOFTY_CAR_OP_SCALE,
+                                      lift ? floor : scale, 0, &token);
         const auto actual = read_cell(ops, vehicle, handle, id);
         if (token) {
             // Retain the token even when the write failed or readback was lost.
             const auto written = !actual ? std::optional<float>{target} :
                                  *actual != *base ? actual : std::nullopt;
-            lease = {ops, handle, car.participant, id, token, driver, scale, floor, written, false};
+            lease = {ops, handle, car.participant, id, token, driver, scale, floor, *base, written, false};
         }
         if (result != SWOFTY_ASSET_OK || !token || !actual || *actual == *base || !matches(*actual, target) ||
             current_handle(ops, car) != handle)

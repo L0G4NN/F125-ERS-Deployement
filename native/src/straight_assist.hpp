@@ -30,28 +30,19 @@ struct StraightAssist {
     static float floor(StrategyMode mode,const StrategyPlan& plan,bool straight,double speed,
                        double throttle,double capacity_j,double max_w) {
         if(!straight || !(speed>=50 && std::isfinite(speed)) || !(throttle>=0.95 && throttle<=1) ||
-           mode==StrategyMode::charge || plan.reserve_limited || plan.scale!=1. ||
+           mode==StrategyMode::charge || plan.reserve_limited || !(plan.scale>0 && plan.scale<=1) ||
            !(plan.soc>plan.setpoints.finish && plan.soc<=1.) ||
            !(max_w>0 && std::isfinite(max_w)) || !(capacity_j>0 && std::isfinite(capacity_j)))return 0;
-        // Require at least one second of full power in hand above the finish reserve.
-        const double surplus=capacity_j*(plan.soc-plan.setpoints.finish);
-        if(surplus<max_w)return 0;
-        if(mode==StrategyMode::qualify)return 1.f;
-        // Spend more when the store is near saturation. Use a few discrete levels
-        // to keep the core from flushing every vehicle table on each sample.
-        // Front-load the request before native high-speed recovery begins.
-        // Re-evaluate available seconds at each poll, including on downhill runs.
-        const double seconds=surplus/max_w;
-        const double kmh=speed*3.6;
-        if(kmh>=330)return 0.f;
-        if(kmh>=230 && seconds>=2.){
-            const float demand=seconds>=3. ? 1.f : 0.85f;
-            const float taper=kmh<305 ? 1.f : kmh<320 ? 0.90f : 0.75f;
-            return std::min(demand,taper);
-        }
-        if(plan.soc>=plan.setpoints.maximum)return 0.90f;
-        if(plan.soc>=plan.setpoints.finish+0.35)return 0.75f;
-        return 0.60f;
+        const double seconds=capacity_j*(plan.soc-plan.setpoints.finish)/max_w;
+        // Progressive assistance at low surplus and while accelerating past 180 km/h.
+        const double factor=mode==StrategyMode::race ? std::min(1.,0.55+0.15*seconds) : 1.;
+        return float(plan.scale*factor*std::min({1.,seconds,(speed-50.)/5.}));
+    }
+    // Hold a rising request inside a 1 percentage point noise band. Never delay a cut.
+    static float quantize(double request,float prior) {
+        const auto steps=std::floor(20.*request+1e-9);
+        const auto next=float(steps/20.);
+        return next<1 && next>prior && next-prior<0.051f && request-next<0.01 ? prior : next;
     }
 };
 }

@@ -2,20 +2,24 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.4 |
+| Revision | 2.5 |
 | Updated | 12 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.9.0 preview |
-| Main baseline | v0.8.0 preview |
+| Development preview | v0.11.0 preview |
+| Main baseline | v0.10.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
 
-### 0.9.0 straight-line assistance
+### 0.11.0 deployment and charge feedback
 
-This section and the [driver guide](../README.md) supersede conflicting earlier limits below. After a full eligible request, use a token-scoped SET layer on a weaker gear fraction. Negative fractions require a confirmed harvesting episode in the same mode and gear before the first adjustment. A confirmed floor may persist while eligible to avoid toggling when recovery stops. The baseline minimum in Race is 0.90 at or above the upper target, 0.75 at least 35 percentage points above the finish reserve otherwise, and 0.60 below that. Above 230 km/h with two or three seconds of surplus at full power, request 0.85 or 1.00 respectively, capped at 0.90 from 305 and 0.75 from 320. Race floors end at 330 km/h. Qualify uses 1.00. Keep the original cell if stronger. Release on loss of eligibility and check readback. No direct writes to battery, grip, power limits, recovery or AI mode selection.
+This section supersedes earlier planning examples. Race aims for 25%, Qualify 5% and Charge 80% by default. Each vehicle interpolates from its initial SOC (at least the finish target) to the target over the remaining lap. Re-anchor on lap, mode, finish setting or capacity changes. At 90% throttle and above with at most 2% brake, ignore errors within two SOC points and ramp in feedback through five points. A ten-point surplus increases demand by 15% and a ten-point deficit reduces it by 20%. Between 20 and 30 points of surplus, interpolate to full demand.
+
+Qualify increases full-throttle corner demand by 15% and uses remaining energy divided by estimated time to the line as a lower bound before feedback. Both strategies cap straight demand by available energy divided by time to the straight end or timing line. Keep the one-step reserve cap. Charge bypasses forecasting and continues to rely on native recovery.
+
+On eligible straights at 95% throttle, the floor ramps in from 50 to 55 m/s and scales down with less than a second of surplus. Race multiplies the request by min(1, 0.55 + 0.15 × seconds of surplus). Qualify uses the full request. Round scale and floor down in 5% steps, with a one-point deadband on adjacent upward steps below full scale. Use SET only where the floor beats the scaled gear value. Verify readback and reuse equivalent layers. Retain negative-cell recovery confirmation, native Overtake and lifecycle cleanup.
 
 Detect a full-throttle recovery episode once per continuous 0.5 seconds or longer on a straight from 50 m/s, throttle at least 95%, deployment in [0, 1) kW and MGU-K recovery at least 10 kW. Compare the previous floor with measured power. This is a symptom to investigate, not proof of a malfunction.
 
@@ -35,7 +39,7 @@ Check `plan_source=weighted_lap` and trace fields `priority`, `weighted_demand_j
 
 ### 0.7.1 review
 
-The review reproduced a high-charge zero request in a synthetic case. A 4 MJ battery starts at 90%, with a 30% Race target, four 400 m straight windows, 80 m/s speed and 350 kW reference power. The first net section includes recovery and the next 15 sections each consume 160 kJ. The stock projection reserves all 2.4 MJ of discretionary energy for those later sections. The earlier straight planner therefore requests zero even at 90%.
+The review reproduced a high-charge zero request in a synthetic case. A 4 MJ battery starts at 90%, with a 30% Race target, four 400 m straight windows, 80 m/s speed and 350 kW reference power. The first net section includes recovery and the next 15 sections each consume 160 kJ. The stock projection reserves all 2.5 MJ of discretionary energy for those later sections. The earlier straight planner therefore requests zero even at 90%.
 
 Race and Qualify now take the larger of the stock straight budget and the current straight's distance share of existing charge above the finish target. The first straight in this example receives 600 kJ over 5 s. That gives a 120 kW planning reference, a 34.29% request and a 30% gear-cell multiplier after rounding down. The game still determines actual watts. The trade-off is earlier spending and potentially less assist on later straights. This example does not establish the cause of the reported in-game slowdown.
 
@@ -104,8 +108,8 @@ IMPLEMENTED: each non-player AI vehicle owns its own state. In race/sprint, ente
 | Strategy | Default finish SOC | Intent |
 |---|---:|---|
 | Charge | 80% | Save energy; suppress eligible positive assist below upper target; spend only surplus above target. Native recovery, not forced charge. |
-| Race | 30% | Sustainable electrical assist across lap; budget against reserve, straight length and learned recovery. |
-| Qualify | 15% | Spend more on flying lap; protect minimum reserve, not race finish target. |
+| Race | 25% | Sustainable electrical assist across lap; budget against reserve, straight length and learned recovery. |
+| Qualify | 5% | Spend more on flying lap; protect minimum reserve, not race finish target. |
 
 Required: retain native modes and user boost priority; no forced gear changes, excessive harvesting torque, or shared AI/player state. Verify exact 2026 native mode and boost semantics for target builds, including momentary override in Medium/Hotlap. Until proved, treat this as experimental and run stock comparisons first.
 
@@ -121,9 +125,9 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 | trace_vehicle | -1 | Follow the player (-1) or select a vehicle slot (0–31). Opponent capture requires include_ai. |
 | probe_ers_fields | false | Read-only capability diagnostics |
 | shadow_medium_assumption | false | Legacy hypothetical manual Medium model; assumes no boost, does not grant write permission |
-| reserve_percent | 15 | Minimum planned SOC (0–50, step 5) |
+| reserve_percent | 5 | Minimum planned SOC (0–50, step 5) |
 | max_soc_percent | 80 | Maximum planned SOC (55–100, step 5) |
-| finish_soc_percent | 30 | Race finish target (0–100, step 5), clamped to band |
+| finish_soc_percent | 25 | Race finish target (0–100, step 5), clamped to band |
 | reduction_percent | 20 | Legacy shadow maximum reduction (0–50, step 5); not the active scale cap |
 
 Required: explain that apply_strategy and include_ai are currently **on by default**; stock testing must explicitly disable apply_strategy and other ERS modifiers. The planner setpoints are not hardware cutoffs or regulatory limits. Upper target does not disable native recovery. A future safer preview default (opt-in active control) is recommended pending user approval and real-game evidence, not implemented by this documentation change.
@@ -156,7 +160,7 @@ Charge uses reserve=Smax directly. Race/Qualify fallback uses target=min(1,(SOC-
 
 For the fallback with stock statistics, estimate remaining signed energy section-by-section. Clamp planned consumption to available store above floor and planned recovery to room below the ceiling. If full planned positive consumption would finish below Sf, bisection (16 iterations) reduces the positive budget; return shortfall if even zero spending cannot reach Sf. Recovery is a forecast credit, not a command. Compute straight remaining metres and horizon t = remaining distance to the straight end or timing line / current speed; budget scheduled positive energy plus available forecast surplus, capped by energy above minimum; target power <= min(Pmax * band_fraction, budget/t). Allocate current energy above the finish target proportionally across remaining known straight metres. The distance share excludes future recovery and sets a lower bound on a Race or Qualify straight budget. If it exceeds the stock forecast, use the distance share and protect the finish target on this step. Both cases keep the SOC power cap. Charge still protects the upper target. Replan at timing line; a straight can cross it but the old lap budget cannot.
 
-Example (synthetic, defaults, unlearned accelerating straight, SOC 50%, step cap nonbinding): Charge 0%, Race 80%, Qualify 100% requested positive native setting. For an illustrative 4 MJ store, 15% minimum=0.6 MJ; 30% race target=1.2 MJ; 80% upper=3.2 MJ. At 50% store, race has 0.8 MJ above target; spread over 5 s, theoretical average available from that budget is 160 kW, not guaranteed shaft delivery. Actual game capacity, native limits, efficiency and gear/track factor determine output. No calibrated Bahrain distances or powers have been invented.
+At 50% SOC on an unlearned straight with zero trajectory error and a nonbinding step cap, Race requests 90.9% before rounding and Qualify requests 100%. In a 4 MJ example, Race has 1 MJ above target, enough for an average 200 kW over five seconds. The game determines delivered power.
 
 ### Harvesting and regulation (partial)
 Current live planner withholds positive assist to give native braking recovery a chance; it does not raise regenerative torque, set negative cells, write energy store, change efficiencies, change deploy/harvest limits, or enforce independent FIA 2026 energy allowances. The portable energy_step model separately tests signed drive/recovery, efficiency, battery headroom and per-lap battery budgets. Its parameter values are inputs, not proof of regulatory compliance. REQUIRED: version-pin official 2026 rules and confirm game model (including competition/session-specific allowances), units, MGU-K shaft vs battery energy, lap reset, native power curve and boost semantics before claiming realism or adding any recovery actuation. Do not use observed net SOC change as unbounded motor demand.

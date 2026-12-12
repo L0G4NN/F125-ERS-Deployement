@@ -1,8 +1,8 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.4](docs/SPECIFICATION.md)** · 12 December 2026
+**[Development specification, revision 2.5](docs/SPECIFICATION.md)** · 12 December 2026
 
-## 0.10.0 development preview
+## 0.11.0 development preview
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
@@ -17,17 +17,17 @@ The addon adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD
 | MFD selection | Finish target with default settings | Driving behaviour |
 | --- | --- | --- |
 | CHARGE | 80% | Withholds eligible electrical assist below the upper target so normal recovery can build charge. Above the target it permits spending the surplus. |
-| RACE | 30% | Budgets assist against charge, the planned reserve and any learned straight ahead. |
-| QUALIFY | 15% | Uses the minimum reserve as its finish target and makes more assist available on an accelerating straight from the first flying lap. |
+| RACE | 25% | Budgets assist against charge, the planned reserve and any learned straight ahead. |
+| QUALIFY | 5% | Uses the minimum reserve as its finish target and makes more assist available on an accelerating straight from the first flying lap. |
 
-You can select Charge on a Bahrain out-lap and switch to Qualify before the final corner. The MFD selection takes effect at the next controller sample, nominally within 0.1 seconds. At 50% charge on an unlearned full-throttle straight, the default targets request 0% of the eligible native deployment in Charge, 80% in Race and 100% in Qualify. Those percentages multiply the game's positive deployment setting in that gear. Actual power depends on the car and the game.
+You can select Charge on a Bahrain out-lap and switch to Qualify before the final corner. The MFD selection takes effect at the next controller sample, nominally within 0.1 seconds. Each car tracks a target from its current charge to the finish reserve over the distance left. The target resets each lap and when you switch strategy. At high throttle, a surplus increases demand and a deficit reduces it. Qualify also boosts corner exit demand and spends remaining energy as the timing line approaches.
 
 **AI opponents** select independently. In a race each car chooses Charge at or below its minimum and returns to Race when it reaches its race finish target. In qualifying the reported driver status selects Charge for an out-lap or in-lap and Qualify for a flying lap. Missing qualifying phase or AI takeover of the player's car leaves deployment to the game.
 
 ## How the profile develops
 
-- Set minimum SOC, maximum SOC and race finish SOC in Addon Settings. Defaults are 15%, 80% and 30%. The planner clamps the finish target to the band. The first-lap estimate uses battery charge and driver inputs on every supported circuit.
-- The learner records 16 net-energy sections and 128 distance cells per car and native ERS mode. After one complete lap with a majority native mode, provisional geometry gives an estimate of distance and time to the end of the straight. Energy forecasts still require three qualifying laps. In Race, from 230 km/h with at least two seconds of full power above reserve and an unrestricted plan, the experimental gear floor rises to 85% or 100% depending on surplus. It tapers from 305 km/h and ends at 330 km/h. Native recovery can still override the request. A straight crossing the timing line is budgeted to the line and replanned on the next lap.
+- Set minimum SOC, maximum SOC and race finish SOC in Addon Settings. Defaults are 5%, 80% and 25%. Existing profiles can retain earlier values. The planner clamps the finish target to the band. The first-lap estimate uses battery charge and driver inputs on every supported circuit.
+- The learner records 16 net-energy sections and 128 distance cells per car and native ERS mode. After one complete lap with a majority native mode, provisional geometry gives an estimate of distance and time to the end of the straight. Energy forecasts still require three qualifying laps. A straight crossing the timing line is budgeted to the line and replanned on the next lap.
 - After three valid laps between four observed timing-line crossings in the same native mode, look for `plan_source=weighted_lap` in the status log. Each car learns independently. Mixed-mode laps with a majority mode by distance contribute geometry and pedal demand to that mode. They cannot enter the stock energy forecast. See `road_laps` and `calibration` in the energy log. Controlled laps can inform the driving profile.
 - The planner gives a straight a weight tapering from 1.25 to 0.75, other full-throttle sections 0.42 and partial throttle 0.22. It credits 80% of the average battery gain under braking still ahead. On a high-charge straight the planner anticipates nearby braking recovery and increases the request to make room. Qualify starts doing this at a lower charge than Race. Present charge limits spending even when future recovery is predicted.
 - Until the profile has usable straight and corner data, the previous charge and distance logic remains available. Three unadjusted laps also establish a stock net-energy forecast for that fallback.
@@ -35,7 +35,7 @@ You can select Charge on a Bahrain out-lap and switch to Qualify before the fina
 
 ## What the addon changes
 
-The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. For a full request on a straight at 180 km/h or above, at least 95% throttle, no more than 2% brake and at least one second of maximum power above the finish reserve, assist can raise a weak or zero gear fraction. Race requests a minimum of 0.60, 0.75 or 0.90 depending on charge. Qualify requests 1.00. Charge never raises the setting. Stronger stock values stay untouched. Negative gear settings require a sustained harvesting event in that same gear and native mode before assist can raise them. The layer stays eligible while accelerating even if harvesting stops, and releases when the assist conditions end.
+The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. At 95% throttle or more on an eligible straight, the minimum gear setting ramps up from 180 to 198 km/h. It scales with available energy and the planner request. The controller uses the higher of this minimum and the scaled native setting. It can now assist partial requests, including above 330 km/h. Charge skips assist and uses only its upper target. Negative gear settings require a sustained harvesting event in that same gear and native mode before assist can raise them. The layer stays eligible while accelerating even if harvesting stops, and releases when the assist conditions end.
 
 The setting is a fraction before the game's track factor. A zero track factor can still prevent deployment. The controller does not call the experimental AI mode selector or simulate button presses. The game supplies the braking recovery, electrical power limits and per-lap allowances. Native Overtake (raw mode 2), None and unrecognised modes receive no layer.
 
@@ -53,6 +53,8 @@ In `swofty/loader.log`, per-car records include the strategy, finish target, req
 
 Align runs by lap and `dist_m`. The snapshot records actual deployment and recovery **before** the controller processes that sample. `prior_scale` is the addon's last known scale for the slot on entry to the decision. `requested_scale` is the planner's estimate, including in stock runs. `layer` and `applied_scale` describe the result for subsequent physics updates. A `cleanup_pending` scale or unavailable request is reported as NaN. `budget`, `corner_adjusted` and `reserve_limited` explain how the planner chose the request. Check `prior_floor` and `applied_floor` alongside the scale. A scale of 1 can accompany a raised gear setting. A floor of zero means no confirmed minimum. Check the layer status for failed or pending writes. Paused, stale or rejected snapshots produce gaps. Use `seq`, monotonic wall time `t_s`, session generation and participant ID to spot discontinuities.
 
+To investigate the Silverstone power plateau, check `target_soc_pct`, `planner_w`, `base_cell` and `applied_cell`. The last two fields are available on verified active layers. The comparison CSV aligns the previous sample's cell times maximum power with the next measured deployment. A low delivered fraction can reflect track factors, game limits or timing. The SDK exposes no separate instantaneous track factor. Use the optional field probe to check the car's deployment allowance.
+
 ### Compare two captures
 
 Save one capture per file. Use the same circuit, driver, car slot, session type and battery capacity for both runs. With Python 3.9 or newer, run the following from the source checkout. Use the lap numbers shown in the logs.
@@ -61,7 +63,7 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.10.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.11.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
@@ -69,7 +71,7 @@ The speed difference is active minus stock. `prior_scale` and `prior_budget` ref
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.10.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.10.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
+For the previous 0.10.0 build, download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.10.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.10.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 

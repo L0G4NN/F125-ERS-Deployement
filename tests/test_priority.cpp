@@ -36,10 +36,14 @@ int main(){
     assert(profile.remaining(96./128,1.,true,350000)->recovery_credit_j==0);
     assert(!profile.remaining(1.,1.,true,350000));
     assert(early->weighted_demand_j>late->weighted_demand_j);
-    StrategyInput in{StrategyMode::race,{},0.,4657,80,1600000,4000000,0,350000,1,0,.1,true};
+    StrategyInput in{StrategyMode::race,{.15,.80,.30},0.,4657,80,1600000,4000000,0,350000,1,0,.1,true};
     const auto plan=[&](){
         return plan_strategy(in,nullptr,&learner.modes[1],&profile).value();
     };
+    const auto long_run=plan();
+    assert(close(long_run.scale,400000./(long_run.straight->horizon_s*350000)));
+    // Use a shorter horizon to isolate the uncapped weighting calculation.
+    in.lap_length_m=512;
     const auto race=plan();
     assert(race.allocation && race.straight && std::string_view(race.budget_source)=="weighted_lap");
     assert(close(race.lap_budget_j,656000));
@@ -62,9 +66,12 @@ int main(){
     assert(plan().scale==0 && !plan().allocation);
     in.mode=StrategyMode::race;
     in.store_j=1200000;
-    assert(plan().scale<1e-12 && plan().reserve_limited);
+    assert(plan().scale<1e-12 && plan().straight->budget_j==0);
     in.store_j=1200350;
+    assert(close(plan().scale,350./(race.straight->horizon_s*350000)));
+    in.on_straight=false;
     assert(close(plan().scale,.01));
+    in.on_straight=true;
     in.store_j=4000000;
     assert(plan().scale==1);
     learner.reset();

@@ -406,7 +406,7 @@ void test_race_controls() {
 
 void test_ai_race_controls() {
     include_ai = ai_present = true;
-    ai_store = 560000;
+    ai_store = 160000;
     mfd_index = 1;
     const auto player_stock = player_cells.mode[1];
     const auto ai_stock = ai_cells.mode[3];
@@ -607,6 +607,7 @@ void test_trace() {
     strategy_enabled=true;
     advance(1);
     assert(has("prior_scale=1.00 layer=active applied_scale=0.00 gate=eligible"));
+    assert(has("planner_w=0 base_cell=0.5000 applied_cell=0.0000"));
     raw_mode=2;
     advance(1);
     assert(has("raw_mode=2") && has("budget=none") && has("prior_scale=0.00 layer=native applied_scale=1.00"));
@@ -652,7 +653,9 @@ void test_grid(unsigned count,unsigned laps) {
         for(unsigned i=0;i<count;++i){
             const auto& cell=grid_cells[i].mode;
             assert(cell[0]==-0.25f && cell[2]==1.f);
-            assert(cell[1]>=0 && (cell[1]<=0.5f || cell[1]==0.60f) && cell[3]>=0 && cell[3]<=0.75f);
+            const bool eligible=strategy_enabled && (grid_sample+17*i)%150<100;
+            assert(cell[1]>=0 && cell[1]<=1 && cell[3]>=0 && cell[3]<=1);
+            if(!eligible)assert(cell==DriveCells{}.mode);
             if(i==player_id)assert(cell[3]==0.75f);
             else assert(cell[1]==0.5f);
             if(cell[1]!=0.5f || cell[3]!=0.75f)adjusted[i]=true;

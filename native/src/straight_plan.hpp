@@ -9,7 +9,7 @@ struct StraightPlan {
 // Called after plan_map has validated the same position, store, capacity and SOC band.
 inline std::optional<StraightPlan> plan_straight(const EnergyStats& stats,const ProfileMap& map,
     double pos,double lap_m,double speed_mps,double store,double capacity,
-    double low,double high,double finish,double max_power_w,bool on_straight){
+    double low,double high,double finish,double max_power_w,bool on_straight,bool geometry_only=false){
     if(!on_straight || stats.count==0 || !std::isfinite(pos) || pos<0 || pos>=1 ||
        !std::isfinite(lap_m) || lap_m<=0 || !std::isfinite(speed_mps) || speed_mps<=0 ||
        !std::isfinite(max_power_w) || max_power_w<=0 || !(0<=low && low<high && high<=1) ||
@@ -26,6 +26,9 @@ inline std::optional<StraightPlan> plan_straight(const EnergyStats& stats,const 
     const double end=double(cell+ahead)/road_cells;
     const double horizon=std::min(end,1.); // The finish target applies at the timing line.
     const double seconds=(horizon-pos)*lap_m/speed_mps;
+    const double length=(ahead+behind)*lap_m/road_cells;
+    const double remaining=(end-pos)*lap_m;
+    if(geometry_only)return StraightPlan{length,remaining,seconds,0,0};
     double scheduled=0;
     for(unsigned i=map.current;i<bins;++i){
         const double from=std::max(pos,double(i)/bins);
@@ -38,7 +41,7 @@ inline std::optional<StraightPlan> plan_straight(const EnergyStats& stats,const 
                                       map.end_store_j.back()-capacity*std::clamp(finish,low,high)));
     const double budget=std::min(scheduled+surplus,std::max(0.,store-low*capacity));
     const double band=std::clamp((store/capacity-low)/(high-low),0.,1.);
-    return StraightPlan{(ahead+behind)*lap_m/road_cells,(end-pos)*lap_m,seconds,budget,
+    return StraightPlan{length,remaining,seconds,budget,
                         std::min(max_power_w*band,budget/seconds)};
 }
 }

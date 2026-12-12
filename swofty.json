@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -113,7 +113,7 @@
       "min": 0,
       "max": 50,
       "step": 5,
-      "default": 15,
+      "default": 5,
       "binds": "native"
     },
     {
@@ -129,11 +129,11 @@
     {
       "id": "finish_soc_percent",
       "type": "slider",
-      "label": "Finish-line SOC target (%)",
+      "label": "Race finish SOC target (%)",
       "min": 0,
       "max": 100,
       "step": 5,
-      "default": 30,
+      "default": 25,
       "binds": "native"
     },
     {

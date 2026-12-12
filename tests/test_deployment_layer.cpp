@@ -366,6 +366,19 @@ void floor_restoration(){
         assert(cell==original && api.tokens.empty());
         c.ers_mode=1;
     }
+    for(float native : {0.25f,0.95f}){
+        cell=native;
+        assert(layers.apply(&api.table,c,0.5f,0.35f)==ers::LayerStatus::active);
+        assert(cell==std::max(0.35f,native*0.5f));
+        assert(layers.gear_fraction(1,true)==native && layers.gear_fraction(1,false)==cell);
+        assert(layers.clear(1) && cell==native);
+    }
+    cell=0.2f;
+    assert(layers.apply(&api.table,c,.8f,.5f)==ers::LayerStatus::active);
+    const auto writes=api.layers;
+    assert(layers.apply(&api.table,c,.7f,.5f)==ers::LayerStatus::active);
+    assert(api.layers==writes && layers.applied_scale(1)==.7f && cell==.5f);
+    assert(layers.clear(1) && cell==.2f);
     cell=0.95f;
     assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::native && cell==0.95f);
     cell=-0.2f;

@@ -42,6 +42,16 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(first["prior_scale"], 0.3)
         self.assertEqual(first["prior_budget"], "geometry_floor")
 
+    def test_power_alignment(self):
+        stock = self.load(trace(0), 0)
+        self.assertIsNone(compare(stock, self.load(trace(1)))[0]["delivered_fraction"])
+        data = trace(1).replace(" track=", " max_w=350000 planner_w=350000 base_cell=0.4 applied_cell=1 track=", 1)
+        data = data.replace("deploy_w=100000", "deploy_w=141400")
+        first, second = compare(stock, self.load(data))
+        self.assertEqual(first["prior_nominal_kw"], 350)
+        self.assertAlmostEqual(first["delivered_fraction"], .404)
+        self.assertIsNone(second["prior_applied_cell"])
+
     def test_floor(self):
         stock = self.load(trace(0), 0)
         data = trace(1).replace(" track=", " prior_floor=0.75 applied_floor=0.75 track=")

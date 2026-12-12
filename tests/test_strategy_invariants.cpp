@@ -27,7 +27,7 @@ int main() {
             .position=unit(), .lap_length_m=3000+unit()*4000, .speed_mps=20+unit()*75,
             .store_j=unit()*capacity, .capacity_j=capacity,
             .native_deploy_w=unit()*350000, .native_max_deploy_w=100000+unit()*250000,
-            .throttle=1, .brake=0, .step_s=0.07+unit()*0.18, .on_straight=true
+            .throttle=1, .brake=0, .step_s=0.07+unit()*0.18, .on_straight=true, .trajectory=unit()
         };
         if(i%40==0)in.position=std::nextafter(1.,0.);
         if(i%60==0)in.position=0.;
@@ -35,7 +35,7 @@ int main() {
             in.mode=mode;
             const auto plan=plan_strategy(in,&stock);
             ++decisions;
-            assert(plan && plan->map && plan->scale>=0 && plan->scale<=1.);
+            assert(plan && plan->map.has_value()==(mode!=StrategyMode::charge) && plan->scale>=0 && plan->scale<=1.);
             const auto& sp=plan->setpoints;
             const double reserve=mode==StrategyMode::charge ? sp.maximum : sp.minimum;
             const double allowed=std::max(0.,in.store_j-reserve*capacity);
@@ -62,6 +62,7 @@ int main() {
             assert(geometry && geometry->straight);
             assert(plan->scale+1e-10>=geometry->scale);
             const auto& straight=*plan->straight;
+            assert(std::abs(straight.target_w-plan->scale*in.native_max_deploy_w)<1e-5);
             assert(straight.budget_j<=allowed+tolerance_j);
             assert(straight.target_w*straight.horizon_s<=straight.budget_j+tolerance_j);
         }

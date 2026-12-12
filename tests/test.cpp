@@ -17,7 +17,7 @@ int main(){
     assert(match(*multi,"test",5000,Mode::none)->zones[0].net_j==-3);
     assert(!match(*profiles,"test",5000,Mode::hotlap));
     assert(parse_profiles("# empty\n")->empty());
-    State a,b; Settings cfg; Sample s{true,true,false,true,Mode::medium,1,0.1,4000000,4000000,300000,350000,1,0,0.1};
+    State a,b; Settings cfg{.reserve=.15}; Sample s{true,true,false,true,Mode::medium,1,0.1,4000000,4000000,300000,350000,1,0,0.1};
     assert(evaluate(a,s,p,cfg).reason==Reason::no_deficit); // high SOC + low priority never triggers alone
     s.store_j=800000;
     for(int i=0;i<4;++i) assert(evaluate(a,s,p,cfg).reason==Reason::confirming);

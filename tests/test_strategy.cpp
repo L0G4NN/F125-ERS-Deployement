@@ -15,10 +15,26 @@ int main() {
     assert(ers::strategy_mode(1)==StrategyMode::race);
     assert(ers::strategy_mode(2)==StrategyMode::qualify);
     assert(!ers::strategy_mode(3));
+    ers::Trajectory path;
+    assert(path.target(3,StrategyMode::race,0.,.75,.25,4e6)==.75);
+    assert(path.target(3,StrategyMode::race,.5,.6,.25,4e6)==.5);
+    assert(path.target(3,StrategyMode::qualify,.6,.55,.05,4e6)==.55);
+    assert(path.target(4,StrategyMode::qualify,0.,.7,.05,4e6)==.7);
+    assert(path.target(4,StrategyMode::qualify,.3,.35,.05,3e6)==.35);
+    for(auto [error,factor] : {std::pair{-.10,.8},{-.05,.9},{.02,1.},{.05,1.075},{.10,1.15},{.2,1.3},{.3,2.}})
+        assert(equal_joules(ers::paced_request(.5,error),factor*.5));
+    ers::StrategyInput final_run{StrategyMode::qualify,{},.99,5891,82,800000,4e6,0,350000,1,0,.1,true};
+    assert(ers::plan_strategy(final_run)->scale==1);
+    final_run.position=.1;
+    assert(ers::plan_strategy(final_run)->scale<.5);
+    final_run.trajectory=.1;
+    assert(ers::plan_strategy(final_run)->scale>.45);
+    final_run.trajectory=std::numeric_limits<double>::quiet_NaN();
+    assert(!ers::plan_strategy(final_run));
     const auto race=ers::strategy_setpoints(StrategyMode::race,{});
     const auto charge=ers::strategy_setpoints(StrategyMode::charge,{});
     const auto qualify=ers::strategy_setpoints(StrategyMode::qualify,{});
-    assert(race && race->minimum==0.15 && race->maximum==0.80 && race->finish==0.30);
+    assert(race && race->minimum==0.05 && race->maximum==0.80 && race->finish==0.25);
     assert(charge && charge->finish==race->maximum);
     assert(qualify && qualify->finish==race->minimum);
     assert(ers::strategy_setpoints(StrategyMode::race,{0.25,0.60,0.20})->finish==0.25);
@@ -29,7 +45,7 @@ int main() {
     const auto racing=[&](ers::AiStrategyState& state,double soc,ers::SocSetpoints setpoints={}) {
         return ers::ai_strategy(state,StrategySession::race,QualifyingPhase::unknown,soc,setpoints);
     };
-    assert(racing(first,0.15)==StrategyMode::charge);
+    assert(racing(first,0.05)==StrategyMode::charge);
     assert(racing(second,0.20)==StrategyMode::race);
     assert(racing(first,0.20)==StrategyMode::charge);
     assert(racing(first,0.30)==StrategyMode::race);
@@ -49,6 +65,7 @@ int main() {
 
     ers::StrategyInput in{
         .mode=StrategyMode::race,
+        .setpoints={.15,.80,.30}, // Existing profiles retain their configured values.
         .position=0.02, .lap_length_m=6400, .speed_mps=80,
         .store_j=2e6, .capacity_j=4e6,
         .native_deploy_w=150000, .native_max_deploy_w=200000,

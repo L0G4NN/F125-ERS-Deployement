@@ -47,7 +47,7 @@ inline std::optional<std::vector<Profile>> parse_profiles(const std::string& tex
 struct Sample { bool valid{}, active{}, boost{}, mode_verified{}; Mode mode{Mode::unknown}; int lap{}; double pos{}, store_j{}, capacity_j{}, deploy_w{}, max_deploy_w{}, throttle{}, brake{}, dt{}; };
 struct Decision { Reason reason{Reason::invalid}; double deficit_j{}, proposed_reduction_w{}; };
 struct State { double dwell{}; int lap{-1}; double pos{}; };
-struct Settings { double reserve{0.15}, max_reduction_fraction{0.20}, dwell_s{0.5}; };
+struct Settings { double reserve{0.05}, max_reduction_fraction{0.20}, dwell_s{0.5}; };
 inline Decision evaluate(State& state,const Sample& s,const Profile* p,const Settings& cfg) {
     auto stop=[&](Reason r,double d=0.){state.dwell=0;return Decision{r,d,0};};
     if(!s.valid||!s.active||!std::isfinite(s.dt)||s.dt<=0||s.dt>0.25||!std::isfinite(s.pos)||s.pos<0||s.pos>=1||s.lap<0||
