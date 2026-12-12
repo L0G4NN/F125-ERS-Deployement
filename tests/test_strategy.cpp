@@ -173,7 +173,10 @@ int main() {
     assert(std::abs(high.scale-120./350)<1e-9);
     assert(plan(StrategyMode::qualify,&mixed).scale>=high.scale);
     in.store_j=1.2e6;
-    assert(plan(StrategyMode::race,&mixed).scale==0);
+    // A fused subtract can leave a few picoujoules at the target.
+    const auto at_finish=plan(StrategyMode::race,&mixed);
+    assert(at_finish.straight && equal_joules(at_finish.straight->budget_j,0.));
+    assert(at_finish.scale>=0 && at_finish.scale<1e-12);
     assert(plan(StrategyMode::charge,&mixed).scale==0);
     // A partial last cell does not force a sudden cut just because it
     // ends before the next poll. Keep spreading energy over known metres.
