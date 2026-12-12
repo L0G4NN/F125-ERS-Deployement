@@ -96,7 +96,7 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         " gear=%d gear_known=%d throttle=%.3f brake=%.3f raw_mode=%d strategy=%s control=%d accelerating=%d"
         " finish_pct=%.1f straight_left_m=%.1f budget=%s corner_adjusted=%d reserve_limited=%d requested_scale=%.4f prior_scale=%.2f layer=%s applied_scale=%.2f"
         " gate=%s budget_j=%.0f horizon_s=%.3f deployed_lap_j=%.0f harvested_lap_j=%.0f harvest_limit_j=%.0f track_m=%.1f"
-        " priority=%.3f weighted_demand_j=%.0f recovery_credit_j=%.0f lap_budget_j=%.0f driver_id=%d prior_floor=%.2f applied_floor=%.2f harvest_streak_s=%.2f track=%s",
+        " priority=%.3f weighted_demand_j=%.0f recovery_credit_j=%.0f lap_budget_j=%.0f prior_floor=%.2f applied_floor=%.2f harvest_streak_s=%.2f driver_id=%d track=%s",
         ++trace_rows,elapsed,static_cast<unsigned long long>(sequence),session.generation,session.type,
         id,car.participant,int(live::is_player(car)),int(live::ai_driving(car)),car.lap,car.lap_m,car.speed,
         soc,car.ers_store,car.ers_capacity,car.ers_deploy,car.ers_max_deploy,car.ers_harvest_k,car.ers_harvest_h,
@@ -114,7 +114,7 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         plan && plan->allocation?plan->allocation->weighted_demand_j:unknown,
         plan && plan->allocation?plan->allocation->recovery_credit_j:unknown,
         plan && plan->allocation?plan->lap_budget_j:unknown,
-        driver?int(driver->driver):-1,previous_floor,layers.applied_floor(id),straights[id].recovery_s,last_track.c_str());
+        previous_floor,layers.applied_floor(id),straights[id].recovery_s,driver?int(driver->driver):-1,last_track.c_str());
     if(trace_rows==trace_limit)swofty::log("[adaptive-ers] trace complete (%u samples)",trace_limit);
 }
 void clear() {

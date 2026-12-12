@@ -573,6 +573,7 @@ void test_trace() {
     assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
     assert(has("layer=native applied_scale=1.00") && tokens.empty());
     assert(has("track_m=") && has("driver_id=-1 track=test"));
+    assert(has("prior_floor=0.00 applied_floor=0.00 harvest_streak_s=0.00"));
     assert(has("gate=stock") && has("deployed_lap_j=123456 harvested_lap_j=654321 harvest_limit_j=4000000"));
     tick(0.1,nullptr);
     assert(trace_rows==2); // Duplicate sequence.
