@@ -1,4 +1,4 @@
-"""Compare full-throttle samples from two Adaptive ERS 0.7.1 or 0.8.0 loader logs."""
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.9.0 loader logs."""
 import argparse
 import csv
 import math
@@ -25,7 +25,7 @@ def read_lap(path, lap, control):
             fields["track"] = track.strip()
             try:
                 if not fields["track"]:
-                    raise ValueError("missing track (use complete 0.7.1 or 0.8.0 trace lines)")
+                    raise ValueError("missing track (use complete 0.7.1 through 0.9.0 trace lines)")
                 if fields["control"] != str(control):
                     raise ValueError("unexpected Apply ERS strategies setting")
                 for key in NUMBERS:
@@ -39,6 +39,10 @@ def read_lap(path, lap, control):
                     raise ValueError("invalid lap distance")
                 if not 0 <= fields["prior_scale"] <= 1 or not 0 <= fields["applied_scale"] <= 1:
                     raise ValueError("invalid layer scale")
+                for key in ("prior_floor", "applied_floor"):
+                    fields[key] = float(fields.get(key, 0))
+                    if not 0 <= fields[key] <= 1 or (not control and fields[key] != 0):
+                        raise ValueError("invalid gear floor")
                 if not control and (fields["prior_scale"] != 1 or fields["applied_scale"] != 1
                                     or fields["layer"] != "native" or fields["gate"] != "stock"):
                     raise ValueError("stock capture contains a deployment adjustment")
@@ -69,6 +73,7 @@ def stable(previous, current):
             and previous["raw_mode"] == current["raw_mode"] and current["raw_mode"] in (1, 3)
             and previous["strategy"] == current["strategy"]
             and previous["applied_scale"] == current["prior_scale"]
+            and previous.get("applied_floor", 0) == current.get("prior_floor", 0)
             and all(p["gear_known"] and p["throttle"] >= .9 and p["brake"] <= .02
                     and p["gate"] in {"eligible", "stock", "negative_power"} for p in (previous, current)))
 
@@ -96,7 +101,7 @@ def compare(stock, active):
             stock_soc_pct=reference["soc_pct"], active_soc_pct=current["soc_pct"],
             stock_deploy_kw=reference["deploy_w"] / 1000, active_deploy_kw=current["deploy_w"] / 1000,
             stock_harvest_k_kw=reference["harvest_k_w"] / 1000, active_harvest_k_kw=current["harvest_k_w"] / 1000,
-            prior_scale=current["prior_scale"], prior_budget=previous["budget"], strategy=previous["strategy"]))
+            prior_scale=current["prior_scale"], prior_floor=current.get("prior_floor", 0), prior_budget=previous["budget"], strategy=previous["strategy"]))
     if not pairs:
         raise ValueError("no matching full-throttle samples within 10 m in the same gear and native mode")
     return pairs

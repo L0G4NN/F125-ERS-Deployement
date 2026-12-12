@@ -167,11 +167,34 @@ int main() {
     in.native_max_deploy_w=350000;
     const auto high=plan(StrategyMode::race,&mixed);
     assert(high.map && high.straight && high.map->net_j[0]==0);
-    assert(std::string_view(high.budget_source)=="geometry_floor");
-    assert(equal_joules(high.straight->budget_j,600000));
-    assert(equal_joules(high.straight->target_w,120000));
-    assert(std::abs(high.scale-120./350)<1e-9);
-    assert(plan(StrategyMode::qualify,&mixed).scale>=high.scale);
+    assert(std::string_view(high.budget_source)=="straight_headroom");
+    assert(equal_joules(high.straight->budget_j,1000000));
+    assert(equal_joules(high.straight->target_w,200000));
+    assert(std::abs(high.scale-200./350)<1e-9);
+    assert(plan(StrategyMode::qualify,&mixed).scale>high.scale);
+
+    ers::OpportunityLap opportunities;
+    opportunities.full_s.fill(2.);
+    opportunities.recovered_j[10]=500000;
+    ers::PriorityProfile nearby, downstream;
+    for(unsigned i=0;i<3;++i)nearby.add(opportunities,mixed.straight_votes,mixed.count);
+    opportunities.recovered_j[10]=0;
+    opportunities.recovered_j[60]=500000;
+    for(unsigned i=0;i<3;++i)downstream.add(opportunities,mixed.straight_votes,mixed.count);
+    in.store_j=3e6;
+    in.mode=StrategyMode::race;
+    const auto near=ers::plan_strategy(in,&mixed,&mixed,&nearby).value();
+    const auto far=ers::plan_strategy(in,&mixed,&mixed,&downstream).value();
+    assert(equal_joules(near.lap_budget_j,far.lap_budget_j));
+    assert(std::string_view(near.budget_source)=="weighted_headroom");
+    assert(std::string_view(far.budget_source)=="weighted_lap");
+    assert(near.scale>far.scale);
+    in.mode=StrategyMode::qualify;
+    const auto quali=ers::plan_strategy(in,&mixed,&mixed,&nearby).value();
+    assert(quali.scale>near.scale);
+    in.brake=0.1;
+    assert(ers::plan_strategy(in,&mixed,&mixed,&nearby)->scale==0);
+    in.brake=0;
     in.store_j=1.2e6;
     // A fused subtract can leave a few picoujoules at the target.
     const auto at_finish=plan(StrategyMode::race,&mixed);
@@ -184,7 +207,7 @@ int main() {
     in.store_j=3.6e6;
     const auto tail=plan(StrategyMode::race,nullptr,&mixed);
     assert(tail.straight && tail.straight->horizon_s<in.step_s);
-    assert(equal_joules(tail.straight->target_w,2.4e6*80/1201));
+    assert(equal_joules(tail.straight->target_w,350000));
 
     in.position=0.99;
     in.store_j=1.2e6;

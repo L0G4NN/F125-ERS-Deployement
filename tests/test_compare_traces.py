@@ -42,6 +42,13 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(first["prior_scale"], 0.3)
         self.assertEqual(first["prior_budget"], "geometry_floor")
 
+    def test_floor(self):
+        stock = self.load(trace(0), 0)
+        data = trace(1).replace(" track=", " prior_floor=0.75 applied_floor=0.75 track=")
+        self.assertEqual(compare(stock, self.load(data))[0]["prior_floor"], 0.75)
+        with self.assertRaises(ValueError):
+            self.load(trace(0).replace(" track=", " applied_floor=0.75 track="), 0)
+
     def test_mixed_and_corrupt(self):
         for old, new in [("gen=1", "gen=2"), ("dist_m=109", "dist_m=90"),
                          ("prior_scale=1", "prior_scale=nan"), ("control=1", "control=0"),

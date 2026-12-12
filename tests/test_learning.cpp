@@ -92,6 +92,55 @@ int main(){
     }
     assert(controlled.modes[1].count==4 && controlled.stock_modes[1].count==1);
 
+    Learner mixed;
+    for(int lap=0;lap<=7;++lap){
+        for(int i=0;i<(lap==7?1:100);++i){
+            const bool alternate_mode=(lap==4 && i>=45 && i<55) ||
+                                      (lap==5 && i>=95) || (lap==6 && i<5);
+            auto p=point(lap,i,alternate_mode?2:1);
+            p.on_straight=i<40;
+            p.throttle=0.98;
+            p.max_w=100000.;
+            p.deploy_w=alternate_mode?100000.:50000.;
+            if(lap>=4)p.joules-=(lap-4)*50000.+i*500.;
+            if(auto result=mixed.feed(p)){
+                assert(result->raw_mode==1);
+                assert(result->energy_eligible==(result->lap<4));
+            }
+        }
+    }
+    assert(mixed.stock_modes[1].count==3 && mixed.modes[1].count==3);
+    assert(mixed.stock_modes[2].count==0 && mixed.modes[2].count==0);
+    assert(mixed.road_modes[1].count==6 && mixed.road_modes[2].count==0);
+    assert(mixed.road_modes[1].straight_votes[10]==6);
+    assert(mixed.road_modes[1].straight_votes[80]==0);
+    const auto forecast=mixed.stock_modes[1].forecast(0.,3000000.,4000000.);
+    assert(forecast && std::abs(forecast->finish_j-2900000.)<1e-5);
+    const auto allocation=mixed.priorities[1].remaining(0.,0.98,true,100000.);
+    assert(allocation && allocation->weighted_demand_j>0.);
+    assert(!mixed.priorities[2].remaining(0.,0.98,true,100000.));
+
+    Learner mixed_only, clean_reference;
+    for(int lap=0;lap<=4;++lap){
+        for(int i=0;i<(lap==4?1:100);++i){
+            auto p=point(lap,i,i==0?2:1);
+            p.on_straight=i<40;
+            p.throttle=1.;
+            p.max_w=100000.;
+            p.deploy_w=p.raw_mode==2?100000.:50000.;
+            mixed_only.feed(p);
+            p.raw_mode=1;
+            p.deploy_w=50000.;
+            clean_reference.feed(p);
+        }
+    }
+    assert(mixed_only.road_modes[1].count==3);
+    assert(!mixed_only.stock_modes[1].forecast(0.,3000000.,4000000.));
+    const auto mixed_allocation=mixed_only.priorities[1].remaining(0.,1.,true,100000.);
+    const auto clean_allocation=clean_reference.priorities[1].remaining(0.,1.,true,100000.);
+    assert(mixed_allocation && clean_allocation);
+    assert(std::abs(mixed_allocation->weighted_demand_j-clean_allocation->weighted_demand_j)<1e-5);
+
     Learner line;
     for(int lap=0;lap<4;++lap) {
         for(int i=0;i<100;++i)line.feed(point(lap,i));

@@ -77,13 +77,13 @@ struct FakeOps {
             auto& self = *instance;
             const auto car = self.cars.at(index);
             auto& fraction = cell(car, field);
-            assert(car && owner && *owner && op == SWOFTY_CAR_OP_SCALE && fraction > 0);
+            assert(car && owner && *owner && ((op == SWOFTY_CAR_OP_SCALE && fraction > 0) || (op == SWOFTY_CAR_OP_SET && fraction >= 0 && value <= 1)));
             ++self.layers;
             self.last_index = index;
             self.last_field = field;
             *token = self.next_token++;
             const float base = fraction;
-            if (!self.deferred_apply) fraction *= self.wrong_readback ? 0.91f : value;
+            if (!self.deferred_apply) fraction = self.wrong_readback ? base*0.91f : (op == SWOFTY_CAR_OP_SET ? value : base*value);
             self.tokens.emplace(*token, Token{index, car, field, base, fraction});
             return self.failed_apply ? SWOFTY_ASSET_UNAVAILABLE : SWOFTY_ASSET_OK;
         };
@@ -348,7 +348,38 @@ void stale_token_and_game_reset() {
 }
 }
 
+void floor_restoration(){
+    FakeOps api;
+    FakeCar car{true};
+    api.cars.at(1)=&car;
+    auto c=snapshot(1,true);
+    ers::DeploymentLayers layers;
+    auto& cell=car.cell(1,3);
+    for(float original : {0.f,0.25f}){
+        cell=original;
+        assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::active);
+        assert(cell==0.75f && layers.applied_floor(1)==0.75f);
+        int writes=api.layers;
+        assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::active && api.layers==writes);
+        c.ers_mode=2;
+        assert(layers.apply(&api.table,c,1,1)==ers::LayerStatus::native);
+        assert(cell==original && api.tokens.empty());
+        c.ers_mode=1;
+    }
+    cell=0.95f;
+    assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::native && cell==0.95f);
+    cell=-0.2f;
+    assert(layers.apply(&api.table,c,1,1)==ers::LayerStatus::no_positive_cell && cell==-0.2f);
+    cell=0.25f;
+    assert(layers.apply(&api.table,c,1,1.2f)==ers::LayerStatus::native);
+    assert(layers.apply(&api.table,c,0.5f,1)==ers::LayerStatus::native);
+    api.wrong_readback=true;
+    assert(layers.apply(&api.table,c,1,1)==ers::LayerStatus::apply_failed);
+    assert(api.tokens.empty() && cell==0.25f);
+}
+
 int main() {
+    floor_restoration();
     scoped_layers_and_stock_modes();
     unsupported_and_wrong_identity();
     removal_after_vehicle_change();

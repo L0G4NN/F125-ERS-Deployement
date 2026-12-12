@@ -46,7 +46,7 @@ jobs:
           path: package/
           if-no-files-found: error
 
-  release_080:
+  release_090:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
@@ -55,39 +55,34 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Adaptive-ERS-2026-0.8.0-preview
+          pattern: Adaptive-ERS-2026-0.9.0-preview
           merge-multiple: true
           path: package
-      - name: Publish ZIP and standalone Swofty addon for 0.8.0
+      - name: Publish and verify both tested Windows packages
         if: hashFiles('package/swofty.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=v0.8.0-preview
-          base=Adaptive-ERS-2026-0.8.0-preview
-          if gh release view "$tag" --json assets > assets.json; then
-            # Keep both formats tied to the original release, even on later builds.
-            if jq -e --arg name "$base.swoftyaddon" 'any(.assets[]; .name == $name)' assets.json; then exit 0; fi
-            gh release download "$tag" --pattern "$base.zip"
-          else
-            cd package
-            test -s native/adaptive_ers.dll
-            test -f profiles/track_profiles.txt
-            jq -e '.version == "0.8.0"' swofty.json
-            zip -r ../Adaptive-ERS-2026-0.8.0-preview.zip swofty.json native profiles
-            cd ..
-            unzip -t Adaptive-ERS-2026-0.8.0-preview.zip
-            gh release create v0.8.0-preview Adaptive-ERS-2026-0.8.0-preview.zip --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.8.0 preview" --notes 'Offline single-player only. Shared corner and straight energy budget, revised recovery learning and gear restoration. Install the Adaptive-ERS ZIP with Swofty Launcher 1.10.86 or newer and enable Adaptive ERS 2026. Player and AI adjustments default on. In-game pace and Boost interaction remain unverified.'
-          fi
+          tag=v0.9.0-preview
+          base=Adaptive-ERS-2026-0.9.0-preview
+          cd package
+          test -s native/adaptive_ers.dll
+          test -f profiles/track_profiles.txt
+          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.9.0"' swofty.json
+          zip -r "../$base.zip" swofty.json native profiles
+          cd ..
           unzip -t "$base.zip"
-          unzip -p "$base.zip" swofty.json | jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.8.0"'
-          unzip -Z1 "$base.zip" | grep -Fx native/adaptive_ers.dll
           cp "$base.zip" "$base.swoftyaddon"
-          gh release upload "$tag" "$base.swoftyaddon"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.9.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Includes experimental straight-line assist for player and AI, revised energy planning, Overtake-aware learning, pause handling and harvesting diagnostics. The straight-line assist toggle defaults on. Native limits, Overtake selection and recovery remain game-controlled. In-game pace and AI response require validation.'
+          fi
           mkdir -p check
-          gh release download "$tag" --pattern "$base.swoftyaddon" --dir check
-          cmp "$base.zip" "check/$base.swoftyaddon"
-          sha256sum "$base.zip" "check/$base.swoftyaddon"
+          gh release download "$tag" --pattern "$base.*" --dir check
+          cmp "check/$base.zip" "check/$base.swoftyaddon"
+          if [ "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA" ]; then
+            cmp "$base.zip" "check/$base.zip"
+          fi
+          sha256sum check/*
           gh release view "$tag" --json assets --jq '.assets[].url'

@@ -39,7 +39,7 @@ class DeploymentLayers {
         const void* handle{};
         uint32_t participant{}, field{}, token{};
         uint8_t driver_flags{};
-        float scale{1};
+        float scale{1}, floor{};
         std::optional<float> written;
         bool removing{};
     };
@@ -135,6 +135,10 @@ public:
         return state == LayerStatus::active ? slots_[vehicle].lease.scale : 1.0f;
     }
 
+    float applied_floor(uint32_t vehicle) const {
+        return status(vehicle)==LayerStatus::active ? slots_[vehicle].lease.floor : 0.f;
+    }
+
     bool clear(uint32_t vehicle) {
         if (vehicle >= slots_.size()) return false;
         auto& slot = slots_[vehicle];
@@ -172,14 +176,15 @@ public:
         return restored;
     }
 
-    LayerStatus apply(const SwoftyCarOps* ops, const SwoftyLiveCar& car, float scale) {
+    LayerStatus apply(const SwoftyCarOps* ops, const SwoftyLiveCar& car, float scale, float floor = 0) {
         const auto vehicle = car.vehicle;
         if (vehicle >= slots_.size()) return LayerStatus::identity_mismatch;
         constexpr uint64_t required = SWOFTY_LIVE_HAVE_IDENT | SWOFTY_LIVE_HAVE_GEAR | SWOFTY_LIVE_HAVE_ERS_MODE;
         const uint8_t driver = car.flags & driver_mask;
         const bool safety_car = (car.have & SWOFTY_LIVE_HAVE_GARAGE) && car.garage == SWOFTY_LIVE_GARAGE_SAFETY_CAR;
         if ((car.have & required) != required || !(car.flags & SWOFTY_LIVE_CAR_RACER) || !driver || driver == driver_mask ||
-            safety_car || (car.ers_mode != 1 && car.ers_mode != 3) || car.gear < 1 || car.gear > 8 || scale == 1 ||
+            safety_car || (car.ers_mode != 1 && car.ers_mode != 3) || car.gear < 1 || car.gear > 8 || (scale == 1 && floor == 0) ||
+            !(floor >= 0 && floor <= 1) || (floor > 0 && scale != 1) ||
             !std::isfinite(scale) || scale < 0 || scale > 1)
             return fallback(vehicle, LayerStatus::native);
         if (!available(ops)) return fallback(vehicle, LayerStatus::unavailable);
@@ -194,7 +199,7 @@ public:
 
         const uint32_t id = field(ops, car.ers_mode, car.gear);
         if (!id) return fallback(vehicle, LayerStatus::unavailable);
-        if (lease.ops && !lease.removing && lease.field == id && lease.scale == scale) {
+        if (lease.ops && !lease.removing && lease.field == id && lease.scale == scale && lease.floor == floor) {
             const auto current = read_cell(ops, vehicle, handle, id);
             if (current && lease.written && same_cell(*current, *lease.written)) return slot.status;
             // A reset may reapply a zero multiplier to a newly negative native
@@ -206,21 +211,24 @@ public:
 
         const auto base = read_cell(ops, vehicle, handle, id);
         if (!base) return fallback(vehicle, LayerStatus::unavailable);
-        if (*base <= 0) return fallback(vehicle, LayerStatus::no_positive_cell);
-        const float target = *base * scale;
+        if (*base < 0 || (*base == 0 && floor == 0)) return fallback(vehicle, LayerStatus::no_positive_cell);
+        // SET can lift a zero or weak cell, where multiplication cannot. Respect
+        // negative (recovery) cells and leave any stronger native value untouched.
+        const float target = std::max(*base * scale, floor);
         if (target == *base)
             return fallback(vehicle, LayerStatus::native);
         if (current_handle(ops, car) != handle)
             return fallback(vehicle, LayerStatus::identity_mismatch);
 
         uint32_t token = 0;
-        const int result = ops->layer(owner, vehicle, id, SWOFTY_CAR_OP_SCALE, scale, 0, &token);
+        const int result = ops->layer(owner, vehicle, id, floor > 0 ? SWOFTY_CAR_OP_SET : SWOFTY_CAR_OP_SCALE,
+                                      floor > 0 ? floor : scale, 0, &token);
         const auto actual = read_cell(ops, vehicle, handle, id);
         if (token) {
             // Retain the token even when the write failed or readback was lost.
             const auto written = !actual ? std::optional<float>{target} :
                                  *actual != *base ? actual : std::nullopt;
-            lease = {ops, handle, car.participant, id, token, driver, scale, written, false};
+            lease = {ops, handle, car.participant, id, token, driver, scale, floor, written, false};
         }
         if (result != SWOFTY_ASSET_OK || !token || !actual || *actual == *base || !matches(*actual, target) ||
             current_handle(ops, car) != handle)

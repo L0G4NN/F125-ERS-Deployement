@@ -2,16 +2,24 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.3 |
+| Revision | 2.4 |
 | Updated | 12 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.8.0, based on dev @ a8e3574b2c58b7fd817dad9d53ad825c6491c3b7 |
-| Main baseline | v0.5.0, main @ 4d31121a0f8a32b5b1a7d063a35441b04a81d048 |
+| Development preview | v0.9.0 preview |
+| Main baseline | v0.8.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.9.0 straight-line assistance
+
+This section and the [driver guide](../README.md) supersede conflicting earlier limits below. After a full eligible request, use a token-scoped SET layer on a weaker non-negative gear fraction only. The minimum in Race is 0.90 at or above the upper target, 0.75 at least 35 percentage points above the finish reserve otherwise, and 0.60 below that. Qualify uses 1.00. Keep the original cell if stronger. Release on loss of eligibility and check readback. No direct writes to battery, grip, power limits, recovery or AI mode selection.
+
+Detect a full-throttle recovery episode once per continuous 0.5 seconds or longer on a straight from 50 m/s, throttle at least 95%, deployment in [0, 1) kW and MGU-K recovery at least 10 kW. Compare the previous floor with measured power. This is a symptom to investigate, not proof of a malfunction.
+
+Validate with matched runs in Barcelona. Record stock, reductions only and assist enabled separately. Use the same fuel, tyres, setup and AI difficulty, disable unrelated physics addons and record manual Boost use. Compare speed and stored energy at the timing line, 545 m and braking, plus deployed and recovered joules over the whole lap. Repeat with Trace vehicle ID set to an active opponent. Confirm pauses restore settings and Overtake remains native. A higher gear fraction alone cannot establish a pace improvement.
 
 ### 0.8.0 weighted planner
 

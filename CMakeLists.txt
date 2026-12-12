@@ -15,6 +15,7 @@ function(add_ers_test name)
 endfunction()
 
 add_ers_test(controller_tests tests/test.cpp)
+add_ers_test(straight_assist_tests tests/test_assist.cpp)
 add_ers_test(learning_tests tests/test_learning.cpp)
 add_ers_test(profile_map_tests tests/test_profile_map.cpp)
 add_ers_test(strategy_tests tests/test_strategy.cpp)

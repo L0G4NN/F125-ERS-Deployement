@@ -19,15 +19,20 @@ struct LapEnergy {
     double finish_store_j{};
     std::optional<double> finish_error_j{}; // prior model's prediction minus this lap's observed finish
     bool controlled{};
+    bool energy_eligible{true};
 };
 struct EnergyForecast { double minimum_j, finish_j; };
 struct EnergyStats {
     unsigned count{}; std::array<double,bins> mean{}, m2{};
     std::array<uint16_t,road_cells> straight_votes{};
-    void add(const LapEnergy& lap) {
+    void add_geometry(const std::bitset<road_cells>& straight_cells) {
         if(count>=1000)return;
         ++count;
-        for(unsigned i=0;i<road_cells;++i)straight_votes[i]+=lap.straight_cells[i];
+        for(unsigned i=0;i<road_cells;++i)straight_votes[i]+=straight_cells[i];
+    }
+    void add(const LapEnergy& lap) {
+        if(count>=1000)return;
+        add_geometry(lap.straight_cells);
         for(unsigned i=0;i<bins;++i){double delta=lap.net_j[i]-mean[i];mean[i]+=delta/count;m2[i]+=delta*(lap.net_j[i]-mean[i]);}
     }
     std::optional<EnergyForecast> forecast(double fraction, double store, double capacity) const {
@@ -52,6 +57,8 @@ class Learner {
     std::optional<double> reference_capacity;
     double start_capacity{};
     bool controlled_lap{};
+    bool energy_eligible{};
+    std::array<double,4> mode_distance{}, native_j{}, reference_j{};
     OpportunityLap opportunities;
     std::bitset<road_cells> straight_cells;
     void record_road(double begin,double end,bool straight){
@@ -62,7 +69,7 @@ class Learner {
     }
     unsigned next=0; // 0 means waiting for an observed lap crossing
 public:
-    std::array<EnergyStats,4> modes{}, stock_modes{};
+    std::array<EnergyStats,4> modes{}, stock_modes{}, road_modes{};
     std::array<PriorityProfile,4> priorities{};
     void interrupt(){previous.reset();next=0;}
     void reset(){
@@ -70,6 +77,7 @@ public:
         reference_capacity.reset();
         modes={};
         stock_modes={};
+        road_modes={};
         for(auto& profile:priorities)profile.reset();
     }
     std::optional<LapEnergy> feed(EnergyPoint p){
@@ -86,12 +94,12 @@ public:
         if(laps<0||laps>1||span < -1e-5||span>0.03){
             reset();reference_capacity=p.capacity;previous=p;return {};
         }
-        if(p.raw_mode!=a.raw_mode||std::abs(p.capacity-a.capacity)>1){
-            next=0;previous=p;return {};
-        }
-        // A layer in the interval ending at this sample disqualifies its lap as a stock baseline.
+        const bool same_mode=p.raw_mode==a.raw_mode;
         // An interval straddling the timing line can affect both laps.
         controlled_lap |= p.controlled;
+        // Keep geometry and throttle demand through a mode change, but do not
+        // use the lap's mixed battery change as a mode-specific forecast.
+        energy_eligible &= same_mode;
         if(span<0)return {}; // Keep the furthest observed point through small position jitter.
         previous=p;
         // The final sample can be one floating-point step below 1, followed
@@ -102,27 +110,49 @@ public:
         while(next&&next<=bins&&double(next)/bins<=end){boundary[next]=interp(double(next)/bins);++next;}
         const auto record=[&](double begin,double finish){
             record_road(begin,finish,a.on_straight && p.on_straight);
-            opportunities.record(begin,finish,span,p.dt,a.throttle,a.brake,p.joules-a.joules,
-                                 p.deploy_w,p.max_w,p.controlled);
+            const double delta_j=p.joules-a.joules;
+            opportunities.record(begin,finish,span,p.dt,a.throttle,a.brake,
+                                 same_mode ? delta_j : 0.,
+                                 p.deploy_w,p.max_w,p.controlled || !same_mode);
+            if(same_mode){
+                mode_distance[p.raw_mode]+=finish-begin;
+                native_j[p.raw_mode]+=opportunities.observed_j;
+                reference_j[p.raw_mode]+=opportunities.reference_j;
+            }
+            opportunities.observed_j=opportunities.reference_j=0.;
         };
         if(next)record(a.fraction,std::min(1.,end));
         if(wrap){
-            if(next==bins+1){
-                LapEnergy lap{a.lap,a.raw_mode};
+            // A transition at the timing line does not choose the lap's mode.
+            const auto dominant=std::max_element(mode_distance.begin(),mode_distance.end());
+            if(next==bins+1 && *dominant>0.5){
+                const int mode=static_cast<int>(dominant-mode_distance.begin());
+                LapEnergy lap{a.lap,mode};
                 for(unsigned i=0;i<bins;++i)lap.net_j[i]=boundary[i]-boundary[i+1];
                 lap.straight_cells=straight_cells;
                 lap.finish_store_j=boundary.back();
                 lap.controlled=controlled_lap;
-                auto& stats=modes[a.raw_mode];
-                if(auto prior=stats.forecast(0,boundary.front(),start_capacity))
-                    lap.finish_error_j=prior->finish_j-boundary.back();
-                stats.add(lap);
-                priorities[a.raw_mode].add(opportunities,stats.straight_votes,stats.count);
-                if(!lap.controlled)stock_modes[a.raw_mode].add(lap);
+                lap.energy_eligible=energy_eligible;
+                auto& road=road_modes[mode];
+                road.add_geometry(straight_cells);
+                if(energy_eligible){
+                    auto& stats=modes[mode];
+                    if(auto prior=stats.forecast(0,boundary.front(),start_capacity))
+                        lap.finish_error_j=prior->finish_j-boundary.back();
+                    stats.add(lap);
+                    if(!lap.controlled)stock_modes[mode].add(lap);
+                }
+                opportunities.observed_j=native_j[mode];
+                opportunities.reference_j=reference_j[mode];
+                priorities[mode].add(opportunities,road.straight_votes,road.count);
                 result=lap;
             }
             straight_cells.reset();
             controlled_lap=p.controlled;
+            energy_eligible=same_mode;
+            mode_distance={};
+            native_j={};
+            reference_j={};
             opportunities={};
             record(0.,p.fraction);
             boundary[0]=interp(1.);
