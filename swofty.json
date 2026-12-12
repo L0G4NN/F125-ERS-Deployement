@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "author": "L0G4NN",
   "kind": [
     "native"

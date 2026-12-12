@@ -52,7 +52,7 @@ DriveCells player_cells, ai_cells;
 unsigned grid_size = 0, grid_sample = 0;
 std::array<DriveCells,SWOFTY_LIVE_MAX_CARS> grid_cells;
 constexpr unsigned samples_per_lap = 900;
-unsigned energy_rows = 0, stock_maps = 0;
+unsigned energy_rows = 0, weighted_maps = 0;
 struct LayerToken { float* cell; float stock; };
 std::map<uint32_t,LayerToken> tokens;
 uint32_t next_token = 1;
@@ -214,7 +214,7 @@ void capture_log(const char* format, ...) {
     }
     if(std::strstr(line,"[adaptive-ers-map]"))last_map_row=line;
     if(std::strstr(line,"[adaptive-ers-energy]")){last_energy_row=line;++energy_rows;}
-    if(std::strstr(line,"plan_source=stock_laps"))++stock_maps;
+    if(std::strstr(line,"plan_source=weighted_lap"))++weighted_maps;
 }
 
 void advance(unsigned n) {
@@ -579,7 +579,7 @@ void test_trace() {
 // A deterministic load test of the registered callback, including learning,
 // logging and the fake layer API. These counters do not model vehicle physics.
 void test_grid(unsigned count,unsigned laps) {
-    const auto before=energy_rows, first_token=next_token, maps=stock_maps;
+    const auto before=energy_rows, first_token=next_token, maps=weighted_maps;
     const auto start=std::chrono::steady_clock::now();
     grid_size=count;
     raw_mode=1;
@@ -602,7 +602,7 @@ void test_grid(unsigned count,unsigned laps) {
         }
     }
     fire(SWOFTY_EVENT_SESSION_END);
-    assert(tokens.empty() && next_token>first_token && stock_maps>maps);
+    assert(tokens.empty() && next_token>first_token && weighted_maps>maps);
     for(unsigned i=0;i<count;++i){
         assert(adjusted[i]);
         assert(grid_cells[i].mode==DriveCells{}.mode);

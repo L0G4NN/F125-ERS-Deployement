@@ -2,16 +2,28 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.2 |
+| Revision | 2.3 |
 | Updated | 12 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.7.1, based on dev @ be623aa560bd192c08ce58fdcec7359853fae9af |
+| Development preview | v0.8.0, based on dev @ a8e3574b2c58b7fd817dad9d53ad825c6491c3b7 |
 | Main baseline | v0.5.0, main @ 4d31121a0f8a32b5b1a7d063a35441b04a81d048 |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
-**Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.2 covers the 0.7.1 changes below. Historical CI evidence refers to the named baseline.
+**Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.8.0 weighted planner
+
+Race and Qualify use priority.hpp when a car has three valid laps in the current native mode, a mix of straight and non-straight cells and positive remaining demand. Otherwise the previous strategy below applies. Charge retains the upper target. Player and AI use separate histories.
+
+The learner splits intervals at cell boundaries and the timing line. Each of 128 cells accumulates throttle-weighted time at or above 50% throttle with brake at or below 2%. At 90% throttle or more, straight runs confirmed on at least two thirds of laps taper linearly from 1.25 to 0.75 at cell centres. Other full-throttle cells receive 0.42 and partial throttle receives 0.22. A newly detected straight outside the learned run uses 1.0. Runs end at the timing line.
+
+Remaining demand equals mean weighted seconds ahead times maximum native power times the observed ratio of positive unadjusted full-throttle energy to throttle-weighted maximum energy. Clamp the ratio to 10–100% and use 60% until measured. Credit 80% of mean positive store changes under braking ahead. Interpolate both forecasts within the current cell.
+
+Available joules equal current store minus finish reserve plus credit, floored at zero. Multiply by current weight and divide by remaining demand to obtain the request. Cap at unity and at the present surplus above the finish reserve divided by maximum native energy for this step. Future recovery cannot relax that cap. The game controls actual power and regeneration.
+
+Check `plan_source=weighted_lap` and trace fields `priority`, `weighted_demand_j`, `recovery_credit_j` and `lap_budget_j`. Straight share is diagnostic only under this planner. Verify actual deployment and end charge in matched offline runs.
 
 ### 0.7.1 review
 
@@ -134,7 +146,7 @@ scale_step  = min(1, spendable_j / (dt * Pmax))
 ```
 Charge uses reserve=Smax directly. Race/Qualify fallback uses target=min(1,(SOC-Sf)/((Smax-Sf)/2)) above Sf, otherwise zero (handle zero-width band). Non-straight target is multiplied by a SOC-dependent factor: base 0.50 Race or 0.75 Qualify, approaching 1 at upper band. The final target is limited by the step cap; no guaranteed realized SOC or motor power is implied.
 
-With stock statistics, estimate remaining signed energy section-by-section. Clamp planned consumption to available store above floor and planned recovery to room below the ceiling. If full planned positive consumption would finish below Sf, bisection (16 iterations) reduces the positive budget; return shortfall if even zero spending cannot reach Sf. Recovery is a forecast credit, not a command. Compute straight remaining metres and horizon t = remaining distance to the straight end or timing line / current speed; budget scheduled positive energy plus available forecast surplus, capped by energy above minimum; target power <= min(Pmax * band_fraction, budget/t). Allocate current energy above the finish target proportionally across remaining known straight metres. The distance share excludes future recovery and sets a lower bound on a Race or Qualify straight budget. If it exceeds the stock forecast, use the distance share and protect the finish target on this step. Both cases keep the SOC power cap. Charge still protects the upper target. Replan at timing line; a straight can cross it but the old lap budget cannot.
+For the fallback with stock statistics, estimate remaining signed energy section-by-section. Clamp planned consumption to available store above floor and planned recovery to room below the ceiling. If full planned positive consumption would finish below Sf, bisection (16 iterations) reduces the positive budget; return shortfall if even zero spending cannot reach Sf. Recovery is a forecast credit, not a command. Compute straight remaining metres and horizon t = remaining distance to the straight end or timing line / current speed; budget scheduled positive energy plus available forecast surplus, capped by energy above minimum; target power <= min(Pmax * band_fraction, budget/t). Allocate current energy above the finish target proportionally across remaining known straight metres. The distance share excludes future recovery and sets a lower bound on a Race or Qualify straight budget. If it exceeds the stock forecast, use the distance share and protect the finish target on this step. Both cases keep the SOC power cap. Charge still protects the upper target. Replan at timing line; a straight can cross it but the old lap budget cannot.
 
 Example (synthetic, defaults, unlearned accelerating straight, SOC 50%, step cap nonbinding): Charge 0%, Race 80%, Qualify 100% requested positive native setting. For an illustrative 4 MJ store, 15% minimum=0.6 MJ; 30% race target=1.2 MJ; 80% upper=3.2 MJ. At 50% store, race has 0.8 MJ above target; spread over 5 s, theoretical average available from that budget is 160 kW, not guaranteed shaft delivery. Actual game capacity, native limits, efficiency and gear/track factor determine output. No calibrated Bahrain distances or powers have been invented.
 
@@ -157,7 +169,7 @@ IMPLEMENTED: loader.log records car/role, lap and distance fraction, raw mode, s
 
 IMPLEMENTED in Revision 2.1: opt-in controller-rate trace for a single vehicle (nominal 10 Hz, capped at 6,000 rows per capture). Rows include monotonic elapsed time, sequence, session and participant identity, lap distance, observed SOC, deployment and recovery, speed, gear availability, inputs, native and addon modes, planner budget source, corner/reserve modifiers, previous and newly confirmed scales, and layer state. Stock capture computes the selected car's advisory request each poll while actuation is disabled. Trace gaps mark unavailable samples. The planner explanation describes an addon request; attributing a measured power drop to that request requires time/distance-matched evidence. README documents capture and alignment. REQUIRED: measure in-game logging overhead and collect matched stock/active runs. No graphical circuit editor or user-drawn deployment zones exist yet.
 
-Revision 2.2 adds the control gate, track key and length, driver ID when known, straight budget and horizon, and optional native cumulative deployment, recovery and recovery limit. The comparison script reads one 0.7.1 capture per run and matches stable full-throttle samples by lap distance, gear and raw mode. It associates observed output with the preceding decision. See the [comparison instructions](../README.md#compare-two-captures) for matching rules and limits.
+Revision 2.2 adds the control gate, track key and length, driver ID when known, straight budget and horizon, and optional native cumulative deployment, recovery and recovery limit. The comparison script reads one 0.7.1 or 0.8.0 capture per run and matches stable full-throttle samples by lap distance, gear and raw mode. It associates observed output with the preceding decision. See the [comparison instructions](../README.md#compare-two-captures) for matching rules and limits.
 
 PROPOSED editor: Swofty overlay/settings integration displaying circuit layout (verified coordinates), distance-aligned SOC and deployment/recovery graphs, current learned straights, predicted finish target, separate Charge/Race/Qualify profiles, draggable/snap-to-distance protected/deploy/harvest zones, override validation and reset to automatic. Track identity, length, versioned persistent profiles and import/export must not mix layouts or silently override native mode. Preview first; any actual harvest-zone write remains blocked pending verified actuator. Do not repurpose Input Overlay or add a conflicting hotkey without explicit approval.
 

@@ -1,12 +1,12 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.2](docs/SPECIFICATION.md)** · 12 December 2026
+**[Development specification, revision 2.3](docs/SPECIFICATION.md)** · 12 December 2026
 
-## 0.7.1 development preview
+## 0.8.0 development preview
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
-- A straight can share an energy section with braking. Race and Qualify now keep a distance-based share of existing charge above the finish target when the net section forecast would allocate less. This can spend charge earlier in the lap.
+- Race and Qualify share one energy budget across straights and corners. The planner favours early straight acceleration and leaves more charge for later straights when corner demand is high.
 - The learner accepts signed power during recovery and an exact track-length reading at the timing line. Native recovery stays under game control.
 - The addon checks the reported grid, local caution and pit signals, telemetry freshness and restoration of the previous gear setting. A second detected human driver blocks deployment adjustments.
 - The [trace comparison tool](tools/compare_traces.py) compares stock and active speed, power and SOC by distance.
@@ -29,7 +29,9 @@ You can select Charge on a Bahrain out-lap and switch to Qualify before the fina
 
 - Set minimum SOC, maximum SOC and race finish SOC in Addon Settings. Defaults are 15%, 80% and 30%. The planner clamps the finish target to the band. The first-lap estimate uses battery charge and driver inputs on every supported circuit.
 - The learner records 16 net-energy sections and 128 distance cells per car and native ERS mode. After three complete, uninterrupted laps in a mode, repeated straight running gives an estimate of distance and time to the end of the straight. A straight crossing the timing line is budgeted to the line and replanned on the next lap.
-- Three laps without an addon deployment adjustment in that mode also establish a stock energy baseline. Its measured recovery can fund planned deployment later in the lap. With only straight geometry available, the planner divides current charge above the finish target across the remaining known straights by distance. Controlled laps still contribute geometry and observed telemetry. Changing the native ERS mode partway through a lap discards that mixed-mode lap.
+- After three valid laps between four observed timing-line crossings in the same native mode, look for `plan_source=weighted_lap` in the status log. Each car learns independently. Changing native mode during a lap discards that lap. Controlled laps count too.
+- The planner gives a straight a weight tapering from 1.25 to 0.75, other full-throttle sections 0.42 and partial throttle 0.22. It credits 80% of the average battery gain under braking still ahead. Each request is limited to the charge currently above the finish target and to the native setting.
+- Until the profile has usable straight and corner data, the previous charge and distance logic remains available. Three unadjusted laps also establish a stock net-energy forecast for that fallback.
 - Tapering can begin when the available energy would run out before the budgeted straight ends. No fixed Bahrain corner or distance triggers clipping. Charge and timing-line targets depend on available native recovery and the driver's choices.
 
 ## What the addon changes
@@ -58,7 +60,7 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 and 0.8.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
@@ -66,7 +68,7 @@ The speed difference is active minus stock. `prior_scale` and `prior_budget` ref
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download the Windows artifact `Adaptive-ERS-2026-0.7.1-preview` from the dev workflow, install its ZIP with `swofty addons install <path-to-zip>`, and enable **Adaptive ERS 2026** in your profile. [Regression workflow](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml?query=branch%3Adev)
+Download the Windows artifact `Adaptive-ERS-2026-0.8.0-preview` from the dev workflow, install its ZIP with `swofty addons install <path-to-zip>`, and enable **Adaptive ERS 2026** in your profile. [Regression workflow](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml?query=branch%3Adev)
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 

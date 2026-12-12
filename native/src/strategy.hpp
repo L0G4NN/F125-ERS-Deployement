@@ -85,6 +85,8 @@ struct StrategyPlan {
     std::optional<StraightPlan> straight;
     const char* budget_source = "soc_taper";
     bool corner_adjusted{}, reserve_limited{};
+    std::optional<Allocation> allocation{};
+    double lap_budget_j{};
 };
 
 // Once the current straight is validated, split charge over known straight distance to
@@ -107,7 +109,8 @@ inline double straight_share_to_finish(const EnergyStats& road, double position)
 // capability supplies a stable reference for power limits even while deployment falls to zero.
 inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
                                                 const EnergyStats* baseline = nullptr,
-                                                const EnergyStats* road = nullptr) {
+                                                const EnergyStats* road = nullptr,
+                                                const PriorityProfile* priorities = nullptr) {
     const auto setpoints=strategy_setpoints(in.mode,in.setpoints);
     if(!setpoints || !(0 <= in.position && in.position < 1) ||
        !std::isfinite(in.lap_length_m) || in.lap_length_m<=0 ||
@@ -119,9 +122,16 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
 
     const auto [minimum,maximum,finish]=*setpoints;
     StrategyPlan plan{*setpoints,in.store_j/in.capacity_j,1,{},{}};
-    if(baseline)plan.map=plan_map(*baseline,in.position,in.store_j,in.capacity_j,minimum,finish,maximum);
 
     const bool accelerating_straight=in.on_straight && in.throttle>=0.90 && in.brake<=0.02;
+    const auto step_scale=[&](double reserve) {
+        const double spendable_j=std::max(0.,in.store_j-in.capacity_j*reserve);
+        return std::min(1.,spendable_j/in.step_s/in.native_max_deploy_w);
+    };
+    if(in.mode!=StrategyMode::charge && priorities)plan.allocation=priorities->remaining(in.position,in.throttle,accelerating_straight,
+                                                        in.native_max_deploy_w);
+    if(!plan.allocation && baseline)
+        plan.map=plan_map(*baseline,in.position,in.store_j,in.capacity_j,minimum,finish,maximum);
     const unsigned section=static_cast<unsigned>(in.position*bins);
     bool using_stock_budget=false;
     if(!road)road=baseline;
@@ -137,7 +147,7 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         if(plan.straight && (!std::isfinite(plan.straight->length_m) ||
            !std::isfinite(plan.straight->remaining_m) || !std::isfinite(plan.straight->horizon_s) ||
            plan.straight->horizon_s<=0))plan.straight.reset();
-        if(plan.straight && in.mode!=StrategyMode::charge) {
+        if(plan.straight && !plan.allocation && in.mode!=StrategyMode::charge) {
             auto& straight=*plan.straight;
             // A 1/16-lap bin can contain both a straight and heavy braking. Zero net
             // drain there is not evidence that the straight needs zero assist. Keep
@@ -155,14 +165,33 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         }
     }
 
-    const auto step_scale=[&](double reserve) {
-        const double spendable_j=std::max(0.,in.store_j-in.capacity_j*reserve);
-        return std::min(1.,spendable_j/in.step_s/in.native_max_deploy_w);
-    };
     if(in.mode==StrategyMode::charge) {
         plan.budget_source="charge_target";
         plan.scale=step_scale(maximum);
         plan.reserve_limited=plan.scale<1;
+        return plan;
+    }
+    if(plan.allocation){
+        const auto& a=*plan.allocation;
+        plan.budget_source="weighted_lap";
+        plan.lap_budget_j=std::max(0.,in.store_j-in.capacity_j*finish+a.recovery_credit_j);
+        // Recovery only informs pacing. Never borrow below the finish
+        // reserve on the assumption that the next braking zone will deliver.
+        const double target=in.brake>0.02 || in.throttle<0.5 ? 0. :
+            std::min(1.,plan.lap_budget_j*a.weight/a.weighted_demand_j);
+        const double cap=step_scale(finish);
+        plan.reserve_limited=cap<target;
+        plan.corner_adjusted=!accelerating_straight && target>0;
+        plan.scale=std::min(target,cap);
+        if(plan.straight){
+            // Report this straight's share for diagnostics. It never
+            // overrides the common lap budget or the instantaneous reserve.
+            const double end=in.position+plan.straight->remaining_m/in.lap_length_m;
+            const auto later=priorities->remaining(end,1.,false,in.native_max_deploy_w);
+            const double fraction=later ? 1.-later->weighted_demand_j/a.weighted_demand_j : 1.;
+            plan.straight->budget_j=plan.lap_budget_j*std::clamp(fraction,0.,1.);
+            plan.straight->target_w=plan.scale*in.native_max_deploy_w;
+        }
         return plan;
     }
 

@@ -7,6 +7,13 @@ int main() {
     using namespace ers;
     std::mt19937_64 rng(1731);
     const auto unit=[&]{return std::generate_canonical<double,53>(rng);};
+    PriorityProfile profile;
+    OpportunityLap lap;
+    lap.full_s.fill(.25);
+    lap.recovered_j.fill(10000);
+    std::array<uint16_t,road_cells> votes{};
+    for(unsigned i=0;i<road_cells;++i)votes[i]=i%16<8 ? 3 : 0;
+    for(unsigned i=0;i<3;++i)profile.add(lap,votes,3);
     unsigned decisions=0, straights=0;
     constexpr double tolerance_j=1e-5;
     for(unsigned i=0;i<100000;++i) {
@@ -33,6 +40,13 @@ int main() {
             const double reserve=mode==StrategyMode::charge ? sp.maximum : sp.minimum;
             const double allowed=std::max(0.,in.store_j-reserve*capacity);
             assert(plan->scale*in.native_max_deploy_w*in.step_s<=allowed+tolerance_j);
+
+            const auto weighted=plan_strategy(in,&stock,&stock,&profile);
+            assert(weighted && weighted->scale>=0 && weighted->scale<=1.);
+            assert(weighted->allocation.has_value()==(mode!=StrategyMode::charge));
+            const double available=std::max(0.,in.store_j-sp.finish*capacity);
+            assert(weighted->scale*in.native_max_deploy_w*in.step_s<=available+tolerance_j);
+            if(mode==StrategyMode::charge)assert(plan->scale==weighted->scale);
 
             if(!plan->straight || mode==StrategyMode::charge)continue;
             ++straights;
