@@ -68,7 +68,7 @@ The speed difference is active minus stock. `prior_scale` and `prior_budget` ref
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download the Windows artifact `Adaptive-ERS-2026-0.8.0-preview` from the dev workflow, install its ZIP with `swofty addons install <path-to-zip>`, and enable **Adaptive ERS 2026** in your profile. [Regression workflow](https://github.com/L0G4NN/F125-ERS-Deployement/actions/workflows/tests.yml?query=branch%3Adev)
+Download [Adaptive-ERS-2026-0.8.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.8.0-preview/Adaptive-ERS-2026-0.8.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.8.0-preview). Install with `swofty addons install Adaptive-ERS-2026-0.8.0-preview.zip` and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 
