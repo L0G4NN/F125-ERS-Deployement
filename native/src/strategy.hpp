@@ -146,16 +146,20 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
     StrategyPlan plan{*setpoints,in.store_j/in.capacity_j,1,{},{}};
 
     const bool accelerating_straight=in.on_straight && in.throttle>=0.90 && in.brake<=0.02;
+    // Subtract in SOC space so fused multiply-subtract cannot create a
+    // positive budget at exactly the configured reserve.
+    const auto surplus=[&](double reserve) {
+        return std::max(0.,plan.soc-reserve)*in.capacity_j;
+    };
     const auto step_scale=[&](double reserve) {
-        const double spendable_j=std::max(0.,in.store_j-in.capacity_j*reserve);
-        return std::min(1.,spendable_j/in.step_s/in.native_max_deploy_w);
+        return std::min(1.,surplus(reserve)/in.step_s/in.native_max_deploy_w);
     };
     plan.trajectory=in.trajectory.value_or(plan.soc);
     if(!(plan.trajectory>=0 && plan.trajectory<=1))return {};
-    const double above_finish=std::max(0.,in.store_j-finish*in.capacity_j);
+    const double above_finish=surplus(finish);
     const auto pace=[&](double demand,double reserve) {
         if(in.throttle<0.90 || in.brake>0.02)return demand;
-        const double available=reserve==finish ? above_finish : std::max(0.,in.store_j-reserve*in.capacity_j);
+        const double available=surplus(reserve);
         if(in.mode==StrategyMode::qualify){
             // Attack exits and use remaining charge before the timing line.
             const double remaining_s=(1.-in.position)*in.lap_length_m/in.speed_mps;
