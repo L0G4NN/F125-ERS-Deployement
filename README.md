@@ -2,7 +2,7 @@
 
 **[Development specification, revision 2.4](docs/SPECIFICATION.md)** · 12 December 2026
 
-## 0.9.0 development preview
+## 0.10.0 development preview
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
@@ -61,7 +61,7 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.9.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.10.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
@@ -69,7 +69,7 @@ The speed difference is active minus stock. `prior_scale` and `prior_budget` ref
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.9.0-preview/Adaptive-ERS-2026-0.9.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.9.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.9.0-preview/Adaptive-ERS-2026-0.9.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.9.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
+Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.10.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.10.0-preview/Adaptive-ERS-2026-0.10.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.10.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 

@@ -467,7 +467,7 @@ SWOFTY_ON_LOAD {
     if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
         auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid manual shadow profiles");
     }
-    swofty::log("[adaptive-ers] v0.9.0 ERS Strategy, %zu manual shadow profiles",profiles.size());
+    swofty::log("[adaptive-ers] v0.10.0 ERS Strategy, %zu manual shadow profiles",profiles.size());
     lifecycle_ready=true;
     auto subscribe=[](const char* event,SwoftyEventFn callback){
         if(swofty::events::subscribe(event,callback)!=swofty::events::Result::ok){
