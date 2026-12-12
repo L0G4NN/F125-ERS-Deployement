@@ -77,7 +77,7 @@ struct FakeOps {
             auto& self = *instance;
             const auto car = self.cars.at(index);
             auto& fraction = cell(car, field);
-            assert(car && owner && *owner && ((op == SWOFTY_CAR_OP_SCALE && fraction > 0) || (op == SWOFTY_CAR_OP_SET && fraction >= 0 && value <= 1)));
+            assert(car && owner && *owner && ((op == SWOFTY_CAR_OP_SCALE && fraction > 0) || (op == SWOFTY_CAR_OP_SET && value > 0 && value <= 1)));
             ++self.layers;
             self.last_index = index;
             self.last_field = field;
@@ -370,6 +370,14 @@ void floor_restoration(){
     assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::native && cell==0.95f);
     cell=-0.2f;
     assert(layers.apply(&api.table,c,1,1)==ers::LayerStatus::no_positive_cell && cell==-0.2f);
+    assert(layers.apply(&api.table,c,1,0.75f,true)==ers::LayerStatus::active && cell==0.75f);
+    assert(layers.apply(&api.table,c,1,0.75f)==ers::LayerStatus::active);
+    assert(layers.apply(&api.table,c,1,0.60f)==ers::LayerStatus::active && cell==0.60f);
+    car.cell(1,4)=-0.1f;
+    c.gear=4;
+    assert(layers.apply(&api.table,c,1,0.60f)==ers::LayerStatus::no_positive_cell);
+    assert(cell==-0.2f && car.cell(1,4)==-0.1f && api.tokens.empty());
+    c.gear=3;
     cell=0.25f;
     assert(layers.apply(&api.table,c,1,1.2f)==ers::LayerStatus::native);
     assert(layers.apply(&api.table,c,0.5f,1)==ers::LayerStatus::native);

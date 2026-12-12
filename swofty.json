@@ -51,7 +51,7 @@
       "id": "straight_assist",
       "type": "toggle",
       "label": "Straight-line assist (experimental)",
-      "description": "Raise weak non-negative Medium or Hotlap gear settings on high-charge straights for both player and included AI. Disable to use reductions alone.",
+      "description": "Raise weak Medium or Hotlap gear settings on high-charge straights for both player and included AI. Disable to use reductions alone.",
       "default": true,
       "binds": "native"
     },

@@ -3,8 +3,15 @@
 using namespace ers;
 int main(){
     StraightAssist monitor;
+    monitor.select(7,1);
     for(int n=0;n<58;++n)
         assert(monitor.observe(true,89,1,0,63125,0.1)==(n==4));
+    assert(monitor.reported);
+    monitor.select(8,1);
+    assert(!monitor.reported && monitor.recovery_s==0);
+    for(int n=0;n<4;++n)assert(!monitor.observe(true,89,1,0,62500,0.1));
+    monitor.select(8,2);
+    assert(!monitor.reported && monitor.recovery_s==0);
     assert(!monitor.observe(false,89,1,0,63125,0.1) && monitor.recovery_s==0);
     assert(!monitor.observe(true,89,1,151500,0,0.1) && monitor.recovery_s==0);
     for(auto mode:{StrategyMode::charge,StrategyMode::race,StrategyMode::qualify}){

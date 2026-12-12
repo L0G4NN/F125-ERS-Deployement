@@ -394,6 +394,7 @@ void frame(double dt, void*) {
             live::has(*c,SWOFTY_LIVE_HAVE_STEER) && std::isfinite(c->steer);
         const float prior_scale=tracing ? layers.applied_scale(id) : 1.f;
         const float prior_floor=layers.applied_floor(id);
+        straights[id].select(c->gear,c->ers_mode);
         const bool clipping=straights[id].observe(on_straight && d.reason!=ers::Reason::invalid &&
             mode && *mode!=ers::StrategyMode::charge && strategy.has_value(),
             c->speed,c->throttle,c->ers_deploy,c->ers_harvest_k,step);
@@ -406,7 +407,7 @@ void frame(double dt, void*) {
             const float scale=static_cast<float>(std::floor(20.*strategy->scale+1e-9)/20.);
             const float floor=assist_now ? ers::StraightAssist::floor(*mode,*strategy,on_straight,c->speed,
                 c->throttle,c->ers_capacity,c->ers_max_deploy) : 0.f;
-            layers.apply(ops,*c,scale,floor);
+            layers.apply(ops,*c,scale,floor,straights[id].reported);
         }else layers.clear(id);
         if(clipping)swofty::log("[adaptive-ers-clip] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f soc_pct=%.1f harvest_kw=%.1f prior_floor=%.2f layer=%s gate=%s",
             id,c->lap,c->lap_m,c->speed*3.6,100.*strategy->soc,c->ers_harvest_k/1000.,prior_floor,

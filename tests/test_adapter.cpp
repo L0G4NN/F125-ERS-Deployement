@@ -27,7 +27,7 @@ uint32_t mfd_index = 1;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
 std::optional<float> player_store;
-float speed_mps = 40;
+float speed_mps = 40, harvest_w = 0;
 bool assist = true;
 float player_brake = 0, player_deploy = 0;
 bool second_human = false, wrong_count = false, wrong_player = false, detail_failure = false;
@@ -101,7 +101,7 @@ SwoftyCarOps fake_ops() {
                    int32_t, uint32_t* token) -> int {
         assert((op == SWOFTY_CAR_OP_SCALE || op == SWOFTY_CAR_OP_SET) && scale >= 0 && scale <= 1);
         auto& cell = deployment_cell(*cells(id), field);
-        assert(cell > 0);
+        assert(cell > 0 || op==SWOFTY_CAR_OP_SET);
         *token = next_token++;
         tokens.emplace(*token, LayerToken{&cell, cell});
         if(op==SWOFTY_CAR_OP_SET)cell=scale;else cell *= scale;
@@ -165,6 +165,7 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->pit_state = player ? player_pit : 0;
     out->result_status = 2;
     out->speed = speed_mps;
+    out->ers_harvest_k = harvest_w;
     out->ers_max_deploy = 350000;
     out->ers_capacity = 4000000;
     if(grid_size){
@@ -260,6 +261,27 @@ void test_assist(){
     ai_store=2e6f;
     assist=true;
     mfd_index=1;
+    // Reproduce sustained full-throttle recovery, then native Overtake.
+    player_cells.mode[1]=-0.18f;
+    speed_mps=84;
+    player_store=3.6e6f;
+    harvest_w=62500;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(4);
+    assert(player_cells.mode[1]==-0.18f && tokens.empty());
+    advance(1);
+    assert(player_cells.mode[1]==0.90f);
+    harvest_w=0;
+    advance(2);
+    assert(player_cells.mode[1]==0.90f);
+    raw_mode=2;
+    advance(1);
+    assert(tokens.empty() && player_cells.mode[1]==-0.18f);
+    fire(SWOFTY_EVENT_SESSION_END);
+    player_cells.mode[1]=0.5f;
+    speed_mps=40;
+    player_store.reset();
+    raw_mode=1;
 }
 
 void test_race_controls() {

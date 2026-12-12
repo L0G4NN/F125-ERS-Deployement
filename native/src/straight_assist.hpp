@@ -6,10 +6,20 @@ namespace ers {
 struct StraightAssist {
     double recovery_s{};
     bool reported{};
+    int gear{}, mode{};
+    // A gear change or mode switch starts a new observation window.
+    void select(int next_gear,int next_mode){
+        if(gear!=next_gear || mode!=next_mode){
+            *this={};
+            gear=next_gear;
+            mode=next_mode;
+        }
+    }
     bool observe(bool straight,double speed,double throttle,double deploy,double harvest,double dt){
         if(!straight || speed<50 || !(throttle>=0.95 && throttle<=1) || !(deploy>=0 && deploy<1000) ||
            !(harvest>=10000 && std::isfinite(harvest)) || !(dt>0 && dt<=0.25)){
-            *this={};
+            recovery_s=0;
+            reported=false;
             return false;
         }
         recovery_s+=dt;

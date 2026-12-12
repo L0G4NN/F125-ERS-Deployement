@@ -15,7 +15,7 @@
 
 ### 0.9.0 straight-line assistance
 
-This section and the [driver guide](../README.md) supersede conflicting earlier limits below. After a full eligible request, use a token-scoped SET layer on a weaker non-negative gear fraction only. The minimum in Race is 0.90 at or above the upper target, 0.75 at least 35 percentage points above the finish reserve otherwise, and 0.60 below that. Qualify uses 1.00. Keep the original cell if stronger. Release on loss of eligibility and check readback. No direct writes to battery, grip, power limits, recovery or AI mode selection.
+This section and the [driver guide](../README.md) supersede conflicting earlier limits below. After a full eligible request, use a token-scoped SET layer on a weaker gear fraction. Negative fractions require a confirmed harvesting episode in the same mode and gear before the first adjustment. A confirmed floor may persist while eligible to avoid toggling when recovery stops. The minimum in Race is 0.90 at or above the upper target, 0.75 at least 35 percentage points above the finish reserve otherwise, and 0.60 below that. Qualify uses 1.00. Keep the original cell if stronger. Release on loss of eligibility and check readback. No direct writes to battery, grip, power limits, recovery or AI mode selection.
 
 Detect a full-throttle recovery episode once per continuous 0.5 seconds or longer on a straight from 50 m/s, throttle at least 95%, deployment in [0, 1) kW and MGU-K recovery at least 10 kW. Compare the previous floor with measured power. This is a symptom to investigate, not proof of a malfunction.
 

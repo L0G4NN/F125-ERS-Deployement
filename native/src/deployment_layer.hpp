@@ -176,7 +176,7 @@ public:
         return restored;
     }
 
-    LayerStatus apply(const SwoftyCarOps* ops, const SwoftyLiveCar& car, float scale, float floor = 0) {
+    LayerStatus apply(const SwoftyCarOps* ops, const SwoftyLiveCar& car, float scale, float floor = 0, bool sustained_recovery = false) {
         const auto vehicle = car.vehicle;
         if (vehicle >= slots_.size()) return LayerStatus::identity_mismatch;
         constexpr uint64_t required = SWOFTY_LIVE_HAVE_IDENT | SWOFTY_LIVE_HAVE_GEAR | SWOFTY_LIVE_HAVE_ERS_MODE;
@@ -207,13 +207,17 @@ public:
             if (current && scale == 0 && *current == 0) lease.written = current;
             return fallback(vehicle, LayerStatus::apply_failed);
         }
+        // Once a floor takes effect, recovery may stop. Keep permission only
+        // while replacing that same live floor on the same identity and gear.
+        const bool continuing = lease.ops && !lease.removing && lease.field==id && lease.floor>0;
         if (!clear(vehicle)) return slot.status;
 
         const auto base = read_cell(ops, vehicle, handle, id);
         if (!base) return fallback(vehicle, LayerStatus::unavailable);
-        if (*base < 0 || (*base == 0 && floor == 0)) return fallback(vehicle, LayerStatus::no_positive_cell);
-        // SET can lift a zero or weak cell, where multiplication cannot. Respect
-        // negative (recovery) cells and leave any stronger native value untouched.
+        if ((*base <= 0 && floor == 0) || (*base < 0 && !sustained_recovery && !continuing))
+            return fallback(vehicle, LayerStatus::no_positive_cell);
+        // SET can lift a weak or signed cell where multiplication cannot.
+        // Leave any stronger native value untouched.
         const float target = std::max(*base * scale, floor);
         if (target == *base)
             return fallback(vehicle, LayerStatus::native);

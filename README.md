@@ -35,7 +35,7 @@ You can select Charge on a Bahrain out-lap and switch to Qualify before the fina
 
 ## What the addon changes
 
-The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. For a full request on a straight at 180 km/h or above, at least 95% throttle, no more than 2% brake and at least one second of maximum power above the finish reserve, assist can raise a weak or zero gear fraction. Race requests a minimum of 0.60, 0.75 or 0.90 depending on charge. Qualify requests 1.00. Charge never raises the setting. Negative cells and stronger stock values stay untouched.
+The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. For a full request on a straight at 180 km/h or above, at least 95% throttle, no more than 2% brake and at least one second of maximum power above the finish reserve, assist can raise a weak or zero gear fraction. Race requests a minimum of 0.60, 0.75 or 0.90 depending on charge. Qualify requests 1.00. Charge never raises the setting. Stronger stock values stay untouched. Negative gear settings require a sustained harvesting event in that same gear and native mode before assist can raise them. The layer stays eligible while accelerating even if harvesting stops, and releases when the assist conditions end.
 
 The setting is a fraction before the game's track factor. A zero track factor can still prevent deployment. The controller does not call the experimental AI mode selector or simulate button presses. The game supplies the braking recovery, electrical power limits and per-lap allowances. Native Overtake (raw mode 2), None and unrecognised modes receive no layer.
 
