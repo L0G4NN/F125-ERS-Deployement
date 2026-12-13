@@ -46,7 +46,7 @@ jobs:
           path: package/
           if-no-files-found: error
 
-  release_0100:
+  release_0110:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Adaptive-ERS-2026-0.10.0-preview
+          pattern: Adaptive-ERS-2026-0.11.0-preview
           merge-multiple: true
           path: package
       - name: Publish and verify both tested Windows packages
@@ -65,18 +65,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=v0.10.0-preview
-          base=Adaptive-ERS-2026-0.10.0-preview
+          tag=v0.11.0-preview
+          base=Adaptive-ERS-2026-0.11.0-preview
           cd package
           test -s native/adaptive_ers.dll
           test -f profiles/track_profiles.txt
-          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.10.0"' swofty.json
+          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.11.0"' swofty.json
           zip -r "../$base.zip" swofty.json native profiles
           cd ..
           unzip -t "$base.zip"
           cp "$base.zip" "$base.swoftyaddon"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.10.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Race requests stronger assist for player and AI from 230 km/h when energy permits, tapering from 305 km/h. Adds provisional straight geometry after one complete lap, sustained recovery diagnostics and up to four hours of optional trace recording. Native limits, Overtake selection and recovery remain game-controlled. In-game pace and AI response require validation.'
+            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.11.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Race and Qualify use proportional straight assistance and per-car charge targets. Default Race finish is 25%, Qualify 5%, Charge 80%. Existing settings may persist. Adds requested versus delivered power diagnostics. Native harvesting and Overtake remain game-controlled. Tested on Windows and Linux with mock telemetry. Live pace and battery usage still need validation.'
           fi
           mkdir -p check
           gh release download "$tag" --pattern "$base.*" --dir check
