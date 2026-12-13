@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -67,7 +67,7 @@
       "id": "learn_laps",
       "type": "toggle",
       "label": "Learn observed lap energy",
-      "description": "Forecast minimum and finish-line battery charge after three complete laps for the same car and raw ERS mode.",
+      "description": "Share validated acceleration zones across cars and save them per circuit. Battery forecasts remain private to each car and mode.",
       "default": true,
       "binds": "native"
     },
@@ -99,14 +99,6 @@
       "binds": "native"
     },
     {
-      "id": "shadow_medium_assumption",
-      "type": "toggle",
-      "label": "Experimental medium-mode shadow simulation",
-      "description": "Log the manual-profile estimate assuming Medium and inactive Boost. The Apply ERS strategies option controls deployment.",
-      "default": false,
-      "binds": "native"
-    },
-    {
       "id": "reserve_percent",
       "type": "slider",
       "label": "Minimum planned SOC (%)",
@@ -114,16 +106,6 @@
       "max": 50,
       "step": 5,
       "default": 5,
-      "binds": "native"
-    },
-    {
-      "id": "reduction_percent",
-      "type": "slider",
-      "label": "Shadow maximum reduction (%)",
-      "min": 0,
-      "max": 50,
-      "step": 5,
-      "default": 20,
       "binds": "native"
     },
     {
@@ -150,10 +132,7 @@
   "operations": {
     "native": [
       {
-        "dll": "native/adaptive_ers.dll",
-        "files": [
-          "profiles/track_profiles.txt"
-        ]
+        "dll": "native/adaptive_ers.dll"
       }
     ]
   }

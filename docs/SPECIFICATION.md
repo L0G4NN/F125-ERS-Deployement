@@ -2,16 +2,24 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.5 |
-| Updated | 12 December 2026 |
+| Revision | 2.6 |
+| Updated | 13 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.11.0 preview |
-| Main baseline | v0.10.0 preview |
+| Development preview | v0.12.0 preview |
+| Main baseline | v0.11.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.12.0 measured response and circuit learning
+
+This revision takes precedence over earlier controller descriptions. In 128 distance cells, accept a vote at a midpoint crossed by consecutive valid samples within 1.5% of the lap. Both samples require at least 90% throttle and at most 2% brake to vote for acceleration. Count each vehicle slot once per lap per cell. Require two observations and a two-thirds majority. An unknown endpoint disables shared pacing. Timing line crossings terminate the horizon. Per-track cache keys include a hash of the name and length rounded to a decimetre.
+
+On full throttle, estimate seconds to the next lift with current and observed cell speeds. Pace available energy over that interval. Only consecutive valid gear and mode samples inform response. Positive measured delivery can relax this extra cap within the original planner limit. Half a second of recovery at a verified setting of at least 0.95, with sufficient charge, halves that future cell's weight for the affected car and native mode. Delivery above 50 kW clears the mark. This redistributes opportunity when the game limits deployment. It cannot force the game to deploy.
+
+Protect current power times the response allowance plus one poll. Start at 1.5 seconds (at least 2 seconds during high-power return from Overtake), increasing up to 2.5 seconds with observed residual delivery. An exhausted margin holds the request at zero while acceleration continues until output falls and charge recovers. Release on native overrides and invalid samples. Charge remains independent. The live settings for manual shadow estimates have been removed.
 
 ### 0.11.0 deployment and charge feedback
 
@@ -124,11 +132,9 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 | trace_enabled | false | Capture up to 144,000 accepted controller samples for one vehicle in loader.log. Toggle off for a poll and on to rearm. |
 | trace_vehicle | -1 | Follow the player (-1) or select a vehicle slot (0–31). Opponent capture requires include_ai. |
 | probe_ers_fields | false | Read-only capability diagnostics |
-| shadow_medium_assumption | false | Legacy hypothetical manual Medium model; assumes no boost, does not grant write permission |
 | reserve_percent | 5 | Minimum planned SOC (0–50, step 5) |
 | max_soc_percent | 80 | Maximum planned SOC (55–100, step 5) |
 | finish_soc_percent | 25 | Race finish target (0–100, step 5), clamped to band |
-| reduction_percent | 20 | Legacy shadow maximum reduction (0–50, step 5); not the active scale cap |
 
 Required: explain that apply_strategy and include_ai are currently **on by default**; stock testing must explicitly disable apply_strategy and other ERS modifiers. The planner setpoints are not hardware cutoffs or regulatory limits. Upper target does not disable native recovery. A future safer preview default (opt-in active control) is recommended pending user approval and real-game evidence, not implemented by this documentation change.
 
@@ -147,7 +153,7 @@ Use joules and watts internally, m/s and metres, normalized lap progress x=d/L, 
 ### Learning (IMPLEMENTED)
 - Per vehicle and raw native mode 0..3, maintain 16 energy sections and 128 road cells, bounded to 1,000 accepted laps per statistics bucket. Use linear interpolation across boundaries and observed battery change, running mean/sample standard deviation, and straight votes. Finite signed deployment readings remain eligible for learning. A negative reading releases the active layer. An exact track-length sample belongs in the last cell until the lap counter increments. A near-zero crossing distance still completes a lap. Complete laps only, from one observed timing-line crossing to the next; reject mixed native modes, significant distance/time gaps, rewinds and battery capacity changes.
 - Separate all observed laps (including controlled geometry) from stock-only energy baselines. A lap touched by a layer is excluded from stock; a straddling interval marks both laps. Require three complete accepted laps for a forecast. Straight cell known if at least two thirds of laps vote straight; instantaneous straight is steering magnitude <=0.10, throttle >=0.90, brake <=0.02. Require an observed endpoint; never assume the whole circuit is a straight.
-- Session-local, no disk persistence or cross-weekend calibration; logs can survive a reset. No guarantee that all laps are clean (traffic, weather, native boost or other mods may influence data). Standard deviation is diagnostic, not a confidence-weighted control bound. A stock baseline is relative to this addon's layers, not proof of completely unmodified game physics.
+- Per-car energy statistics are session-local. Only circuit votes and observed section speeds persist; logs can survive a reset. No guarantee that all laps are clean (traffic, weather, native boost or other mods may influence data). Standard deviation is diagnostic, not a confidence-weighted control bound. A stock baseline is relative to this addon's layers, not proof of completely unmodified game physics.
 - The first lap works from current SOC and driver inputs, even when no profile is available. Geometry-only and stock-lap plans progressively replace fallback. Manual profiles remain optional, legacy shadow diagnostics; empty file is valid and active planning does not require it.
 
 ### Planner (IMPLEMENTED)
@@ -191,7 +197,7 @@ CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, 
 
 | ID | Acceptance / evidence needed | Baseline status |
 |---|---|---|
-| A01 | Build Windows DLL, Linux portable, package manifest/profile/DLL | CI VERIFIED |
+| A01 | Build Windows DLL, Linux portable, package manifest/DLL | CI VERIFIED |
 | A02 | First-lap strategy differs with SOC and mode, no manual track config | CI VERIFIED synthetic |
 | A03 | Independent player/AI selection and race hysteresis, qualifying phases | CI VERIFIED fake SDK |
 | A04 | 16/128 learning, capacity and mode isolation, gap/rewind rejection, stock segregation | CI VERIFIED synthetic |

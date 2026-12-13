@@ -2,6 +2,7 @@
 #include "capability_probe.hpp"
 #include "deployment_layer.hpp"
 #include "straight_assist.hpp"
+#include "adaptive.hpp"
 #include <swofty/events.hpp>
 #include <swofty/live.hpp>
 #include <swofty/mfd.hpp>
@@ -24,14 +25,39 @@ SWOFTY_SETTING(bool, trace_enabled, false);
 SWOFTY_SETTING(int, trace_vehicle, -1);
 SWOFTY_SETTING(bool, learn_laps, true);
 SWOFTY_SETTING(bool, probe_ers_fields, false);
-SWOFTY_SETTING(bool, shadow_medium_assumption, false);
 SWOFTY_SETTING(int, reserve_percent, 5);
 SWOFTY_SETTING(int, finish_soc_percent, 25);
 SWOFTY_SETTING(int, max_soc_percent, 80);
-SWOFTY_SETTING(int, reduction_percent, 20);
 
 namespace {
-std::vector<ers::Profile> profiles;
+std::array<ers::Response,live::max_cars> responses{};
+std::array<ers::RoadVoter,live::max_cars> voters{};
+ers::Circuit circuit;
+std::string circuit_key;
+void save_geometry(){
+    if(!circuit.dirty || circuit_key.empty())return;
+    const auto* storage=swofty::storage::detail::table();
+    if(storage && storage->write && swofty::storage::write(circuit_key,circuit.encode())==swofty::storage::Result::ok){
+        circuit.dirty=false;
+        swofty::log("[adaptive-ers] saved geometry %s",circuit_key.c_str());
+    }else swofty::log("[adaptive-ers] geometry cache unavailable, using memory only");
+}
+void select_geometry(std::string_view track,double length){
+    // Never use a game-supplied string as a filesystem path.
+    uint64_t hash=14695981039346656037ull;
+    for(unsigned char c:track)hash=(hash^c)*1099511628211ull;
+    auto key="ers-road-"+std::to_string(hash)+"-"+std::to_string(std::round(length*10.))+".dat";
+    if(key==circuit_key)return;
+    save_geometry();
+    circuit_key=key;
+    circuit={};
+    voters={};
+    char buffer[512];size_t len=0;
+    const auto* storage=swofty::storage::detail::table();
+    if(storage && storage->read && swofty::storage::read(key,buffer,sizeof buffer,&len)==swofty::storage::Result::ok &&
+       len<=sizeof buffer && circuit.decode({buffer,len}))
+        swofty::log("[adaptive-ers] loaded geometry %s",key.c_str());
+}
 std::array<ers::State,live::max_cars> states{};
 std::array<ers::Learner,live::max_cars> learners{};
 std::array<ers::AiStrategyState,live::max_cars> ai_strategies{};
@@ -64,6 +90,8 @@ void reset_car(uint32_t id) {
     straights[id]={};
     trajectories[id]={};
     learners[id].reset();
+    voters[id].interrupt();
+    responses[id].interrupt();
     ai_strategies[id]={};
     identities[id].reset();
     probed[id]=false;
@@ -82,7 +110,7 @@ std::chrono::steady_clock::time_point trace_start;
 
 void trace_sample(const live::Session& session, const live::Car& car, uint64_t sequence,
                   bool control, bool accelerating, std::optional<ers::StrategyMode> mode,
-                  const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, const char* gate) {
+                  const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, double run_s, const char* gate) {
     const auto now=std::chrono::steady_clock::now();
     if(trace_rows==0)trace_start=now;
     const double elapsed=std::chrono::duration<double>(now-trace_start).count();
@@ -98,7 +126,7 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         " finish_pct=%.1f straight_left_m=%.1f budget=%s corner_adjusted=%d reserve_limited=%d requested_scale=%.4f prior_scale=%.2f layer=%s applied_scale=%.2f"
         " gate=%s budget_j=%.0f horizon_s=%.3f deployed_lap_j=%.0f harvested_lap_j=%.0f harvest_limit_j=%.0f track_m=%.1f"
         " priority=%.3f weighted_demand_j=%.0f recovery_credit_j=%.0f lap_budget_j=%.0f prior_floor=%.2f applied_floor=%.2f harvest_streak_s=%.2f"
-        " target_soc_pct=%.2f planner_w=%.0f base_cell=%.4f applied_cell=%.4f driver_id=%d track=%s",
+        " target_soc_pct=%.2f planner_w=%.0f base_cell=%.4f applied_cell=%.4f run_s=%.2f lag_s=%.2f residual_s=%.2f blocked_s=%.2f driver_id=%d track=%s",
         ++trace_rows,elapsed,static_cast<unsigned long long>(sequence),session.generation,session.type,
         id,car.participant,int(live::is_player(car)),int(live::ai_driving(car)),car.lap,car.lap_m,car.speed,
         soc,car.ers_store,car.ers_capacity,car.ers_deploy,car.ers_max_deploy,car.ers_harvest_k,car.ers_harvest_h,
@@ -118,7 +146,7 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         plan && plan->allocation?plan->lap_budget_j:unknown,
         previous_floor,layers.applied_floor(id),straights[id].recovery_s,
         plan?plan->trajectory*100.:unknown,plan?plan->scale*car.ers_max_deploy:unknown,
-        layers.gear_fraction(id,true),layers.gear_fraction(id,false),driver?int(driver->driver):-1,last_track.c_str());
+        layers.gear_fraction(id,true),layers.gear_fraction(id,false),run_s,responses[id].lag_s,responses[id].tail_s,responses[id].blocked_s,driver?int(driver->driver):-1,last_track.c_str());
     if(trace_rows==trace_limit)swofty::log("[adaptive-ers] trace complete (%u samples)",trace_limit);
 }
 void clear() {
@@ -133,10 +161,14 @@ void clear() {
 void session_start(const SwoftyEvent*, void*) {
     clear();
     paused=false;
+    save_geometry();
+    voters={};
     last_observed_generation.reset();
     session_ended=false;
 }
 void session_end(const SwoftyEvent*, void*) {
+    save_geometry();
+    voters={};
     session_ended=true;
     clear();
     paused=false;
@@ -149,6 +181,8 @@ void pause_event(const SwoftyEvent*, void*) {
         // Keep last position so evaluate() can reject a rewind on the first fresh frame.
         states[id].dwell=0;
         learners[id].interrupt();
+        voters[id].interrupt();
+        responses[id].interrupt();
         straights[id]={};
     }
 }
@@ -299,14 +333,13 @@ void frame(double dt, void*) {
         session_ended=false;
         last_session_type=s.type;
         last_track=track;
+        select_geometry(track,s.track_length_m);
         last_track_length_m=s.track_length_m;
         swofty::log("[adaptive-ers] track=%s length=%.1f",last_track.c_str(),s.track_length_m);
     }
     const bool learn_now=learn_laps.get();
     const bool assist_now=straight_assist.get();
-    const bool shadow_now=shadow_medium_assumption.get();
-    const auto* p=shadow_now?ers::match(profiles,last_track,s.track_length_m):nullptr;
-    const ers::Settings cfg{reserve_percent.get()/100.0,reduction_percent.get()/100.0,0.5};
+    const ers::Settings cfg{reserve_percent.get()/100.0};
     const double ceiling_fraction=max_soc_percent.get()/100.;
     const double finish_fraction=finish_soc_percent.get()/100.;
     const ers::SocSetpoints base{cfg.reserve,ceiling_fraction,finish_fraction};
@@ -332,10 +365,6 @@ void frame(double dt, void*) {
         sample.valid=true;
         sample.active=c->result_status==2 && !live::in_pit(*c) && live::pit_status(*c).value_or(0)==0 &&
                       !pit_or_caution(detail) && std::isfinite(c->speed) && c->speed>10;
-        // The live snapshot has no independently verified boost/override flag for 2026.
-        // Opt-in shadow mode is explicitly a hypothetical interpretation, never a write permission.
-        sample.mode_verified=shadow_now;sample.boost=false;
-        sample.mode=c->ers_mode==1?ers::Mode::medium:ers::Mode::unknown;
         sample.lap=c->lap;
         // Swofty clamps lap_m to the inclusive track length. Keep the final
         // point in this lap's last cell until the lap counter actually changes.
@@ -344,7 +373,7 @@ void frame(double dt, void*) {
         sample.deploy_w=c->ers_deploy;sample.max_deploy_w=c->ers_max_deploy;sample.throttle=c->throttle;sample.brake=c->brake;sample.dt=step;
         const bool on_straight=live::has(*c,SWOFTY_LIVE_HAVE_STEER) && std::abs(c->steer)<=0.10 &&
                                c->throttle>=0.90 && c->brake<=0.02;
-        const auto d=ers::evaluate(states[id],sample,p,cfg);
+        const auto d=ers::evaluate(states[id],sample,nullptr,cfg);
         std::optional<ers::StrategyMode> mode;
         if(d.reason!=ers::Reason::invalid){
             if(player && !ai && live::has(s,SWOFTY_LIVE_SHAVE_PLAYER) && s.player==int(id))
@@ -353,9 +382,13 @@ void frame(double dt, void*) {
                 mode=ers::ai_strategy(ai_strategies[id],session_kind,qualifying_phase(detail),sample.store_j/sample.capacity_j,base);
         }else ai_strategies[id]={};
         const auto setpoints=ers::strategy_setpoints(mode.value_or(ers::StrategyMode::race),base).value_or(base);
+        if(learn_now && d.reason!=ers::Reason::invalid && grid_ok && !(player && ai)){
+            circuit.observe(voters[id],sample.lap,sample.pos,sample.throttle>=.90 && sample.brake<=.02,c->speed);
+        }else voters[id].interrupt();
         if(!learn_now||d.reason==ers::Reason::invalid){
-            // Fail closed on gaps/rewind; clear learned history when timeline is no longer known.
-            learners[id].reset();
+            // Drop the damaged energy interval. Geometry remains independent.
+            if(!learn_now)learners[id].reset();
+            else learners[id].interrupt();
         } else if(auto lap=learners[id].feed({c->lap,c->ers_mode,sample.pos,sample.store_j,sample.capacity_j,step,on_straight,layers.has_lease(id),
                                             sample.throttle,sample.brake,sample.deploy_w,sample.max_deploy_w})){
             const auto& stats=learners[id].modes[lap->raw_mode];
@@ -385,16 +418,22 @@ void frame(double dt, void*) {
         }
         auto& trajectory=trajectories[id];
         if(!mode)trajectory={};
+        auto& feedback=responses[id];
+        std::optional<ers::StrategyInput> input;
+        const double run_s=learn_now && mode && sample.throttle>=.9 && sample.brake<=.02 ?
+            circuit.horizon(sample.pos,s.track_length_m,c->speed,feedback.refusals(c->ers_mode)) : 0.;
         std::optional<ers::StrategyPlan> strategy;
         const bool tracing=trace_id==static_cast<int>(id) ||
             (trace_id==-1 && player && live::has(s,SWOFTY_LIVE_SHAVE_PLAYER) && s.player==int(id));
         if(mode && (control||log_now||tracing) && (c->ers_mode==1||c->ers_mode==3)){
             const auto& learner=learners[id];
-            strategy=ers::plan_strategy({*mode,base,sample.pos,s.track_length_m,c->speed,sample.store_j,
+            input=ers::StrategyInput{*mode,base,sample.pos,s.track_length_m,c->speed,sample.store_j,
                 sample.capacity_j,sample.deploy_w,sample.max_deploy_w,sample.throttle,sample.brake,
                 std::max(step,poll_interval),on_straight,
-                trajectory.target(c->lap,*mode,sample.pos,sample.store_j/sample.capacity_j,setpoints.finish,sample.capacity_j)},
-                learn_now?&learner.stock_modes[c->ers_mode]:nullptr,learn_now?&learner.road_modes[c->ers_mode]:nullptr,
+                trajectory.target(c->lap,*mode,sample.pos,sample.store_j/sample.capacity_j,setpoints.finish,sample.capacity_j)};
+            const auto& local=learner.road_modes[c->ers_mode];
+            strategy=ers::plan_strategy(*input,
+                learn_now?&learner.stock_modes[c->ers_mode]:nullptr,learn_now?&local:nullptr,
                 learn_now?&learner.priorities[c->ers_mode]:nullptr);
         }
         const bool accelerating=sample.brake<=0.02 && sample.throttle>=0.5 &&
@@ -409,6 +448,9 @@ void frame(double dt, void*) {
                          !mode ? "no_strategy" : !strategy ? "native_mode" :
                          sample.deploy_w<0 ? "negative_power" : !accelerating ? "inputs" : nullptr;
         if(!gate){
+            feedback.adjust(*strategy,*input,c->gear,c->ers_mode,c->ers_harvest_k,run_s);
+            if(feedback.blocked_s>=.5 && feedback.blocked_s-input->step_s<.5)
+                swofty::log("[adaptive-ers-blocked] car=%u ai=%d lap=%d dist_m=%.1f soc=%.3f gear=%d",id,int(ai),c->lap,c->lap_m,strategy->soc,int(c->gear));
             // Each layer change flushes the core's car tables. Round down to five-percent
             // steps so small changes in the estimate do not rewrite every car's layer.
             const float scale=ers::StraightAssist::quantize(strategy->scale,prior_scale);
@@ -416,14 +458,19 @@ void frame(double dt, void*) {
                 c->throttle,c->ers_capacity,c->ers_max_deploy) : 0.f;
             const float floor=std::min(scale,ers::StraightAssist::quantize(request,prior_floor));
             layers.apply(ops,*c,scale,floor,straights[id].reported);
-        }else layers.clear(id);
+            feedback.command(c->gear,c->ers_mode,*mode,layers.gear_fraction(id,false));
+        }else {
+            layers.clear(id);
+            if(!mode || blocked)feedback.interrupt();
+            else feedback.release(c->ers_mode==2);
+        }
         if(!gate && prior_floor>0 && straights[id].recovery_s>=1.0 && straights[id].recovery_s-step<1.0)
             swofty::log("[adaptive-ers-recovery] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f harvest_kw=%.1f prior_floor=%.2f gear=%d mode=%d",
                         id,c->lap,c->lap_m,c->speed*3.6,c->ers_harvest_k/1000.,prior_floor,int(c->gear),int(c->ers_mode));
         if(clipping)swofty::log("[adaptive-ers-clip] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f soc_pct=%.1f harvest_kw=%.1f prior_floor=%.2f layer=%s gate=%s",
             id,c->lap,c->lap_m,c->speed*3.6,100.*strategy->soc,c->ers_harvest_k/1000.,prior_floor,
             ers::name(layers.status(id)),gate?gate:"eligible");
-        if(tracing)trace_sample(s,*c,*seq,control,accelerating,mode,strategy,prior_scale,prior_floor,gate?gate:"eligible");
+        if(tracing)trace_sample(s,*c,*seq,control,accelerating,mode,strategy,prior_scale,prior_floor,run_s,gate?gate:"eligible");
         if(!log_now)continue;
         char forecast_fields[512]{};
         if(learn_now && d.reason!=ers::Reason::invalid && c->ers_mode>=0 && c->ers_mode<4){
@@ -453,29 +500,24 @@ void frame(double dt, void*) {
             if(strategy->allocation)source="weighted_lap";
             else if(strategy->map)source="stock_laps";
             else if(strategy->straight)source="straight_geometry";
-            else source="current_soc";
+            else source=run_s>0 ? "shared_geometry" : "current_soc";
         }
         swofty::log("[adaptive-ers] car=%u player=%d ai=%d lap=%d pos=%.4f raw_mode=%d"
             " store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f"
             " speed_mps=%.2f throttle=%.2f brake=%.2f strategy=%s finish_target_pct=%.1f"
             " plan_source=%s requested_scale=%.2f layer=%s applied_scale=%.2f gate=%s reason=%s applied_floor=%.2f road_laps=%u budget=%s"
-            " hypothetical_deficit_j=%.0f hypothetical_reduction_w=%.0f%s",
+            " run_s=%.2f residual_s=%.2f blocked_s=%.2f%s",
             id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,
             c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,
             mode?ers::name(*mode):"native",100.*setpoints.finish,source,strategy?strategy->scale:1.,
             ers::name(layers.status(id)),layers.applied_scale(id),gate?gate:"eligible",ers::name(d.reason),layers.applied_floor(id),
             c->ers_mode>=0 && c->ers_mode<4 ? learners[id].road_modes[c->ers_mode].count : 0u,
-            strategy?strategy->budget_source:"none",d.deficit_j,
-            d.proposed_reduction_w,forecast_fields);
+            strategy?strategy->budget_source:"none",run_s,feedback.tail_s,feedback.blocked_s,forecast_fields);
     }
 }
 }
 SWOFTY_ON_LOAD {
-    char buffer[32768];size_t len=0;
-    if(swofty::storage::read("profiles/track_profiles.txt",buffer,sizeof buffer,&len)==swofty::storage::Result::ok&&len<=sizeof buffer){
-        auto parsed=ers::parse_profiles(std::string(buffer,len));if(parsed)profiles=std::move(*parsed);else swofty::log("[adaptive-ers] invalid manual shadow profiles");
-    }
-    swofty::log("[adaptive-ers] v0.11.0 ERS Strategy, %zu manual shadow profiles",profiles.size());
+    swofty::log("[adaptive-ers] v0.12.0 ERS Strategy");
     lifecycle_ready=true;
     auto subscribe=[](const char* event,SwoftyEventFn callback){
         if(swofty::events::subscribe(event,callback)!=swofty::events::Result::ok){

@@ -27,7 +27,7 @@ uint32_t mfd_index = 1;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
 std::optional<float> player_store;
-float speed_mps = 40, harvest_w = 0;
+float speed_mps = 40, harvest_w = 0, ai_deploy = 0;
 bool assist = true;
 float player_brake = 0, player_deploy = 0;
 bool second_human = false, wrong_count = false, wrong_player = false, detail_failure = false;
@@ -157,7 +157,7 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->lap_m = (track_length_m/100.f)*percent;
     out->ers_store = player ? player_store.value_or(3000000.f-100000.f*lap_number-1000.f*percent) : ai_store;
     out->ers_mode = player ? raw_mode : 3;
-    out->ers_deploy = player ? player_deploy : 0;
+    out->ers_deploy = player ? player_deploy : ai_deploy;
     out->ers_deployed_lap = 123456;
     out->ers_harvested_lap = 654321;
     out->ers_harvest_limit_lap = 4000000;
@@ -240,11 +240,25 @@ void test_assist(){
     raw_mode=mfd_index=1;
     advance(2);
     assert(player_cells.mode[1]==1.f && ai_cells.mode[3]==1.f);
+    // Only the AI car is still discharging close to its Race reserve.
+    ai_store=1350000;
+    ai_deploy=300000;
+    advance(1);
+    assert(ai_cells.mode[3]==0 && player_cells.mode[1]==1.f);
+    ai_deploy=0;
+    ai_store=3.6e6f;
     raw_mode=2;
     advance(1);
     assert(player_cells.mode[1]==0.5f && player_cells.mode[2]==1.f);
     raw_mode=1;
     mfd_index=2;
+    // First sample back from Overtake at 648 m on Spa lap 8.
+    player_store=812800;
+    player_deploy=356504;
+    advance(1);
+    assert(player_cells.mode[1]==0.f && player_cells.mode[2]==1.f);
+    player_store=3.6e6f;
+    player_deploy=0;
     advance(1);
     assert(player_cells.mode[1]==1.f);
     player_brake=0.4f;
@@ -704,6 +718,22 @@ int main() {
     events.on_frame = [](SwoftyFrameFn fn, void*, uint32_t*) -> int { tick = fn; return SWOFTY_ASSET_OK; };
     SwoftyApi api{};
     api.version = SWOFTY_API_VERSION;
+    static std::map<std::string,std::string> saved;
+    static unsigned restored=0;
+    SwoftyStorage storage{};
+    storage.write=[](const char* key,const void* data,size_t len)->int{
+        saved[key]=std::string(static_cast<const char*>(data),len);
+        return SWOFTY_ASSET_OK;
+    };
+    storage.read=[](const char* key,void* data,size_t cap,size_t* len)->int{
+        auto it=saved.find(key);
+        if(it==saved.end() || it->second.size()>cap)return SWOFTY_ASSET_UNAVAILABLE;
+        *len=it->second.size();
+        std::memcpy(data,it->second.data(),*len);
+        ++restored;
+        return SWOFTY_ASSET_OK;
+    };
+    api.storage=&storage;
     api.events = &events;
     api.log = capture_log;
     api.resolve = [](const char*) -> uintptr_t { return 0; };
@@ -818,6 +848,14 @@ int main() {
     test_trace();
     test_grid(22,70);
     test_grid(SWOFTY_LIVE_MAX_CARS,6);
+
+    assert(!saved.empty());
+    const auto reads=restored;
+    track_length_m-=20;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(1);
+    assert(restored==reads+1);
+    fire(SWOFTY_EVENT_SESSION_END);
 
     // Simulate an unavailable lifecycle event on startup. Still observe,
     // but do not leave the core with a layer that cannot be cleaned up.

@@ -35,7 +35,6 @@ jobs:
           $manifest = Get-Content swofty.json -Raw | ConvertFrom-Json
           New-Item -ItemType Directory -Path package/native | Out-Null
           Copy-Item swofty.json package/
-          Copy-Item profiles package/ -Recurse
           Copy-Item build/Release/adaptive_ers.dll package/native/
           "addon_version=$($manifest.version)" >> $env:GITHUB_ENV
       - name: Upload installable preview ZIP
@@ -46,7 +45,7 @@ jobs:
           path: package/
           if-no-files-found: error
 
-  release_0110:
+  release_0120:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
@@ -55,28 +54,26 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Adaptive-ERS-2026-0.11.0-preview
+          pattern: Adaptive-ERS-2026-0.12.0-preview
           merge-multiple: true
           path: package
       - name: Publish and verify both tested Windows packages
-        if: hashFiles('package/swofty.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=v0.11.0-preview
-          base=Adaptive-ERS-2026-0.11.0-preview
+          tag=v0.12.0-preview
+          base=Adaptive-ERS-2026-0.12.0-preview
           cd package
           test -s native/adaptive_ers.dll
-          test -f profiles/track_profiles.txt
-          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.11.0"' swofty.json
-          zip -r "../$base.zip" swofty.json native profiles
+          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.12.0"' swofty.json
+          zip -r "../$base.zip" swofty.json native
           cd ..
           unzip -t "$base.zip"
           cp "$base.zip" "$base.swoftyaddon"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.11.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Race and Qualify use proportional straight assistance and per-car charge targets. Default Race finish is 25%, Qualify 5%, Charge 80%. Existing settings may persist. Adds requested versus delivered power diagnostics. Native harvesting and Overtake remain game-controlled. Tested on Windows and Linux with mock telemetry. Live pace and battery usage still need validation.'
+            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.12.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Uses measured deployment to protect reserves earlier and learns full-throttle sections across the grid. Caches circuit geometry when storage is available. Adds residual and blocked power diagnostics and removes shadow mode. Native Overtake and recovery remain game-controlled. Actual battery levels and pace require in-game validation.'
           fi
           mkdir -p check
           gh release download "$tag" --pattern "$base.*" --dir check

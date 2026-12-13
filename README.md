@@ -1,8 +1,8 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.5](docs/SPECIFICATION.md)** · 12 December 2026
+**[Development specification, revision 2.6](docs/SPECIFICATION.md)** · 13 December 2026
 
-## 0.11.0 development preview
+## 0.12.0 development preview
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
@@ -24,6 +24,14 @@ You can select Charge on a Bahrain out-lap and switch to Qualify before the fina
 
 **AI opponents** select independently. In a race each car chooses Charge at or below its minimum and returns to Race when it reaches its race finish target. In qualifying the reported driver status selects Charge for an out-lap or in-lap and Qualify for a flying lap. Missing qualifying phase or AI takeover of the player's car leaves deployment to the game.
 
+## Spa feedback changes
+
+With **Learn observed lap energy** enabled, two independent passes can confirm a full-throttle section and its end, even across separate cars. A flashback interrupts sampling without deleting confirmed cells. A successful save logs `saved geometry` at session end. Swofty stores these small `ers-road-*.dat` files in the addon folder. If storage is unavailable, the current map stays in memory. Only section votes and observed speeds are shared. Energy history and power response stay private to each car.
+
+After Overtake ends, the controller immediately considers the electrical power still being delivered. It starts with 1.5 seconds of protection (at least 2 seconds immediately after high-power Overtake), extending to 2.5 seconds if output persists after a verified zero setting. Native Overtake retains control while selected. The game can continue deploying or harvesting even when the gear setting changes. SOC targets are planning goals.
+
+For a Spa check, compare `run_s` (effective acceleration time), `lag_s` (reserve protection), `residual_s` (delivery after a zero setting) and `blocked_s` (recovery under a near-full setting). `shared_run` paces an acceleration zone. `response_cap` trims demand and `residual_cut` holds a zero request until charge recovers or the driver lifts. Keep the original trace for comparison and record any manual Overtake use.
+
 ## How the profile develops
 
 - Set minimum SOC, maximum SOC and race finish SOC in Addon Settings. Defaults are 5%, 80% and 25%. Existing profiles can retain earlier values. The planner clamps the finish target to the band. The first-lap estimate uses battery charge and driver inputs on every supported circuit.
@@ -43,7 +51,7 @@ Braking, lifting below half throttle, entering the pits, a caution, pausing, end
 
 **Enable adaptive ERS and telemetry** is the master switch. Turn off **Apply ERS strategies** to record stock laps and compare the strategy estimates. **Include AI drivers** controls opponents independently. A missing MFD row leaves the player on native deployment. Missing car operations or an unavailable session, pause or resume subscription limit the addon to observation. With control on, the addon checks all racer identities even if AI control is off. An incomplete racer count, a conflicting player ID or a detected human opponent blocks adjustments. These checks cannot prove a session is offline. Keep online play out of scope.
 
-In `swofty/loader.log`, per-car records include the strategy, finish target, requested scale, layer status and confirmed applied scale. `active` means the core returned the requested gear value. `cleanup_pending` means restoration is still being checked and the displayed scale is unknown. The energy and map records show observed net joules and projected section-end SOC. Optional manual track profiles, the shadow reduction calculation and the field probe provide diagnostics.
+In `swofty/loader.log`, per-car records include the strategy, finish target, requested scale, layer status and confirmed applied scale. `active` means the core returned the requested gear value. `cleanup_pending` means restoration is still being checked and the displayed scale is unknown. The energy and map records show observed net joules and projected section-end SOC. The optional field probe reports native capability and per-lap limits.
 
 ## Capture a clipping or AI pace comparison
 
@@ -63,7 +71,7 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.11.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.12.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
@@ -71,7 +79,7 @@ The speed difference is active minus stock. `prior_scale` and `prior_budget` ref
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
 
-Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.11.0-preview/Adaptive-ERS-2026-0.11.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.11.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.11.0-preview/Adaptive-ERS-2026-0.11.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.11.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
+Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.12.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.12.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 
@@ -81,6 +89,6 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`profiles/track_profiles.txt` holds optional manual profiles for the older medium-mode shadow diagnostic. Each track/mode must cover the whole lap in order. The automatic strategies work with the supplied empty profile. The portable kinetic-energy and authority models remain available in the regression suite. [Swofty car physics](https://launcher.swofty.net/std/systems/car-physics.html)
+The old shadow simulation and reduction slider have been removed. The portable kinetic-energy and authority models remain available in the regression suite. [Swofty car physics](https://launcher.swofty.net/std/systems/car-physics.html)
 
 Check `[adaptive-ers-recovery]` for a full second of continuous high-throttle recovery with a positive gear floor on the preceding poll. This event does not establish that the floor was active for the whole second.

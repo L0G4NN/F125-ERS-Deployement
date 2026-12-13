@@ -1,4 +1,4 @@
-"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.11.0 loader logs."""
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.12.0 loader logs."""
 import argparse
 import csv
 import math
@@ -25,7 +25,7 @@ def read_lap(path, lap, control):
             fields["track"] = track.strip()
             try:
                 if not fields["track"]:
-                    raise ValueError("missing track (use complete 0.7.1 through 0.11.0 trace lines)")
+                    raise ValueError("missing track (use complete 0.7.1 through 0.12.0 trace lines)")
                 if fields["control"] != str(control):
                     raise ValueError("unexpected Apply ERS strategies setting")
                 for key in NUMBERS:
