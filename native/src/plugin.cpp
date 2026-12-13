@@ -31,7 +31,7 @@ SWOFTY_SETTING(int, max_soc_percent, 80);
 
 namespace {
 std::array<ers::Response,live::max_cars> responses{};
-std::array<ers::RoadVoter,live::max_cars> voters{};
+std::array<ers::Sections,live::max_cars> voters{};
 ers::Circuit circuit;
 std::string circuit_key;
 void save_geometry(){
@@ -51,7 +51,7 @@ void select_geometry(std::string_view track,double length){
     save_geometry();
     circuit_key=key;
     circuit={};
-    voters={};
+    for(auto& journal:voters)journal=ers::Sections{};
     char buffer[512];size_t len=0;
     const auto* storage=swofty::storage::detail::table();
     if(storage && storage->read && swofty::storage::read(key,buffer,sizeof buffer,&len)==swofty::storage::Result::ok &&
@@ -82,19 +82,43 @@ struct Identity {
     bool operator==(const Identity&) const = default;
 };
 std::array<std::optional<Identity>,live::max_cars> identities{};
-std::array<bool,live::max_cars> probed{};
-void reset_car(uint32_t id) {
-    layers.clear(id);
-    if(!identities[id])return;
-    states[id]={};
-    straights[id]={};
-    trajectories[id]={};
-    learners[id].reset();
+std::array<bool,live::max_cars> probed{},learning_active{};
+struct Timeline {
+    int lap=-1;
+    double pos{},capacity{};
+    unsigned epoch{};
+    bool interrupted{},controlled{};
+};
+std::array<Timeline,live::max_cars> timelines{};
+void cut(uint32_t id,const char* why){
+    auto& t=timelines[id];
+    if(!t.interrupted){
+        ++t.epoch;
+        if(identities[id])swofty::log("[adaptive-ers-reset] car=%u lap=%d epoch=%u reason=%s",id,t.lap,t.epoch,why);
+    }
+    t.interrupted=true;
+    learners[id].interrupt();
     voters[id].interrupt();
     responses[id].interrupt();
+    straights[id]={};
+}
+void suspend_car(uint32_t id,const char* why){
+    layers.clear(id);
+    if(!identities[id])return;
+    cut(id,why);
+    states[id]={};
     ai_strategies[id]={};
-    identities[id].reset();
     probed[id]=false;
+}
+void reset_car(uint32_t id,const char* why="session"){
+    suspend_car(id,why);
+    if(!identities[id])return;
+    learning_active[id]=false;
+    auto& t=timelines[id];
+    t={-1,0,0,t.epoch,true};
+    trajectories[id]={};
+    learners[id].reset();
+    identities[id].reset();
 }
 // Kept across clear(). A pause or a failed read cannot make the old snapshot fresh.
 std::optional<uint64_t> last_frame;
@@ -119,6 +143,14 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
     const double soc=car.ers_capacity>0 ? 100.*car.ers_store/car.ers_capacity : unknown;
     const bool lap_energy=live::has(car,SWOFTY_LIVE_HAVE_ERS_LAP);
     const auto& driver=identities[id]->driver;
+    const auto& sections=voters[id];
+    const auto finish=timelines[id].interrupted ? std::optional<double>{} : sections.finish(car.ers_mode,control,double(car.lap_m)/session.track_length_m,
+                                      car.ers_store,car.ers_capacity);
+    const auto remaining=[&](double limit,double used){
+        return lap_energy && limit>0 && used>=0 && std::isfinite(limit) && std::isfinite(used)
+            ? std::max(0.,limit-used) : unknown;
+    };
+    const auto deploy_limit=ers::read_deploy_limit(swofty::detail::car_ops_table(),car);
     swofty::log("[adaptive-ers-trace] row=%u t_s=%.3f seq=%llu gen=%u session=%u"
         " car=%u participant=%u player=%d ai=%d lap=%d dist_m=%.1f speed_mps=%.2f"
         " soc_pct=%.2f store_j=%.0f capacity_j=%.0f deploy_w=%.0f max_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f"
@@ -126,7 +158,9 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         " finish_pct=%.1f straight_left_m=%.1f budget=%s corner_adjusted=%d reserve_limited=%d requested_scale=%.4f prior_scale=%.2f layer=%s applied_scale=%.2f"
         " gate=%s budget_j=%.0f horizon_s=%.3f deployed_lap_j=%.0f harvested_lap_j=%.0f harvest_limit_j=%.0f track_m=%.1f"
         " priority=%.3f weighted_demand_j=%.0f recovery_credit_j=%.0f lap_budget_j=%.0f prior_floor=%.2f applied_floor=%.2f harvest_streak_s=%.2f"
-        " target_soc_pct=%.2f planner_w=%.0f base_cell=%.4f applied_cell=%.4f run_s=%.2f lag_s=%.2f residual_s=%.2f blocked_s=%.2f driver_id=%d track=%s",
+        " target_soc_pct=%.2f planner_w=%.0f base_cell=%.4f applied_cell=%.4f run_s=%.2f lag_s=%.2f residual_s=%.2f blocked_s=%.2f"
+        " epoch=%u steer=%.4f assist=%d ready_cells=%u coverage_pct=%.2f section_finish_j=%.0f"
+        " power_error_w=%.0f net_error_j=%.0f deploy_left_j=%.0f harvest_left_j=%.0f driver_id=%d track=%s",
         ++trace_rows,elapsed,static_cast<unsigned long long>(sequence),session.generation,session.type,
         id,car.participant,int(live::is_player(car)),int(live::ai_driving(car)),car.lap,car.lap_m,car.speed,
         soc,car.ers_store,car.ers_capacity,car.ers_deploy,car.ers_max_deploy,car.ers_harvest_k,car.ers_harvest_h,
@@ -146,8 +180,18 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         plan && plan->allocation?plan->lap_budget_j:unknown,
         previous_floor,layers.applied_floor(id),straights[id].recovery_s,
         plan?plan->trajectory*100.:unknown,plan?plan->scale*car.ers_max_deploy:unknown,
-        layers.gear_fraction(id,true),layers.gear_fraction(id,false),run_s,responses[id].lag_s,responses[id].tail_s,responses[id].blocked_s,driver?int(driver->driver):-1,last_track.c_str());
+        layers.gear_fraction(id,true),layers.gear_fraction(id,false),run_s,responses[id].lag_s,responses[id].tail_s,responses[id].blocked_s,
+        timelines[id].epoch,live::has(car,SWOFTY_LIVE_HAVE_STEER)?car.steer:unknown,int(straight_assist.get()),
+        sections.ready,100.*sections.ready/ers::road_cells,finish.value_or(unknown),
+        sections.power_error_w.value_or(unknown),sections.net_error_j.value_or(unknown),
+        remaining(deploy_limit,car.ers_deployed_lap),remaining(car.ers_harvest_limit_lap,car.ers_harvested_lap),
+        driver?int(driver->driver):-1,last_track.c_str());
     if(trace_rows==trace_limit)swofty::log("[adaptive-ers] trace complete (%u samples)",trace_limit);
+}
+void suspend_all(const char* why){
+    for(uint32_t id=0;id<identities.size();++id)
+        if(identities[id] || layers.has_lease(id))suspend_car(id,why);
+    tick_elapsed=log_elapsed=fresh_elapsed=0;
 }
 void clear() {
     for(uint32_t id=0;id<identities.size();++id)
@@ -162,13 +206,13 @@ void session_start(const SwoftyEvent*, void*) {
     clear();
     paused=false;
     save_geometry();
-    voters={};
+    for(auto& journal:voters)journal=ers::Sections{};
     last_observed_generation.reset();
     session_ended=false;
 }
 void session_end(const SwoftyEvent*, void*) {
     save_geometry();
-    voters={};
+    for(auto& journal:voters)journal=ers::Sections{};
     session_ended=true;
     clear();
     paused=false;
@@ -180,10 +224,7 @@ void pause_event(const SwoftyEvent*, void*) {
     for(uint32_t id=0;id<states.size();++id){
         // Keep last position so evaluate() can reject a rewind on the first fresh frame.
         states[id].dwell=0;
-        learners[id].interrupt();
-        voters[id].interrupt();
-        responses[id].interrupt();
-        straights[id]={};
+        if(identities[id])cut(id,"pause");
     }
 }
 void resume_event(const SwoftyEvent*, void*) {paused=false;}
@@ -239,14 +280,15 @@ std::optional<ers::StrategyMode> player_selection() {
 void frame(double dt, void*) {
     auto rebuilt=rebuilt_cars.exchange(0);
     while(rebuilt){
-        reset_car(std::countr_zero(rebuilt));
+        suspend_car(std::countr_zero(rebuilt),"rebuild");
         rebuilt &= rebuilt-1;
     }
     if(paused){layers.clear();return;}
-    if(!observe.get()||!std::isfinite(dt)||dt<=0||dt>0.25){clear();return;}
+    if(!observe.get()){suspend_all("disabled");return;}
+    if(!std::isfinite(dt)||dt<=0||dt>0.25){suspend_all("frame_gap");return;}
     tick_elapsed+=dt;log_elapsed+=dt;fresh_elapsed+=dt;
     if(tick_elapsed+1e-9<poll_interval){
-        if(fresh_elapsed>0.25)clear();
+        if(fresh_elapsed>0.25)suspend_all("stale");
         return;
     }
     const double polls=std::floor((tick_elapsed+1e-9)/poll_interval);
@@ -255,23 +297,23 @@ void frame(double dt, void*) {
     const bool trace_now=trace_enabled.get();
     if(!trace_now)trace_rows=0;
     const int trace_id=trace_now && trace_rows<trace_limit ? trace_vehicle.get() : -2;
-    if(!live::available()){clear();return;}
+    if(!live::available()){suspend_all("live_unavailable");return;}
     const auto seq=live::frame();
-    if(!seq){clear();return;}
-    if(last_frame && *seq<*last_frame){last_frame=seq;clear();return;}
+    if(!seq){suspend_all("no_frame");return;}
+    if(last_frame && *seq<*last_frame){last_frame=seq;suspend_all("sequence_rewind");return;}
     const bool include_ai_now=include_ai.get();
     const bool control=apply_strategy.get();
     if(last_frame && *seq==*last_frame){
         if(fresh_elapsed>0.25){
-            clear();
+            suspend_all("stale");
             tick_elapsed=remainder;
         }else if(!control || !include_ai_now){
             // Switches can change while telemetry stands still. The unobserved
             // interval before removal must not become part of a stock lap.
             for(uint32_t id=0;id<identities.size();++id){
-                if(!include_ai_now && identities[id] && identities[id]->ai)reset_car(id);
+                if(!include_ai_now && identities[id] && identities[id]->ai)suspend_car(id,"ai_disabled");
                 else if(!control && layers.has_lease(id)){
-                    learners[id].interrupt();
+                    cut(id,"control_disabled");
                     layers.clear(id);
                 }
             }
@@ -280,13 +322,13 @@ void frame(double dt, void*) {
     }
     last_frame=seq;
     if(fresh_elapsed>0.25){
-        clear();
+        suspend_all("stale");
         // The new sample can seed a fresh timeline without charging the stale gap.
         fresh_elapsed=dt;
         tick_elapsed=remainder;
     }
     const auto session=live::session();
-    if(!session){clear();return;}
+    if(!session){suspend_all("session_gap");return;}
     const double step=fresh_elapsed;fresh_elapsed=0;
     const auto& s=*session;
     if(session_ended && (!last_observed_generation || *last_observed_generation==s.generation)){clear();return;}
@@ -295,7 +337,7 @@ void frame(double dt, void*) {
        live::game_mode(s)==live::GameMode::time_trial || s.hud_visible!=1 || s.hud_hidden_by ||
        s.safety_car!=0 || s.red_flag!=0 || s.yellow_sectors!=0 || s.chequered ||
        !std::isfinite(s.track_length_m) || s.track_length_m<=0 || !s.track_name[0]){
-        clear();return;
+        suspend_all("session_gate");return;
     }
     const auto session_kind=s.type<15 ? ers::StrategySession::qualifying : ers::StrategySession::race;
     const auto* track_end=std::find(s.track_name,s.track_name+sizeof s.track_name,'\0');
@@ -324,8 +366,12 @@ void frame(double dt, void*) {
         detail=live::car_detail(id);
         if(!detail || detail->vehicle!=id || (detail->have&needed)!=needed)c.reset();
     }
-    if(live::frame()!=seq){clear();return;}
+    if(live::frame()!=seq){suspend_all("torn_snapshot");return;}
     if(!generation||*generation!=s.generation||last_session_type!=s.type||last_track!=track||std::abs(s.track_length_m-last_track_length_m)>2.){
+        if(generation){
+            save_geometry();
+            for(auto& journal:voters)journal=ers::Sections{};
+        }
         clear();
         tick_elapsed=remainder;
         generation=s.generation;
@@ -351,14 +397,26 @@ void frame(double dt, void*) {
     for(uint32_t id=0;id<states.size();++id){
         const auto& c=cars[id];
         constexpr uint64_t bits=SWOFTY_LIVE_HAVE_IDENT|SWOFTY_LIVE_HAVE_SPEED|SWOFTY_LIVE_HAVE_PEDALS|SWOFTY_LIVE_HAVE_ERS_STORE|SWOFTY_LIVE_HAVE_ERS_POWER|SWOFTY_LIVE_HAVE_ERS_MODE|SWOFTY_LIVE_HAVE_PROGRESS|SWOFTY_LIVE_HAVE_CLASS|SWOFTY_LIVE_HAVE_PIT;
-        if(!c||c->vehicle!=id||!live::is_racer(*c)||c->ers_class!=1||(c->have&bits)!=bits){reset_car(id);continue;}
+        if(!c||c->vehicle!=id||!live::is_racer(*c)||c->ers_class!=1||(c->have&bits)!=bits){suspend_car(id,"car_gap");continue;}
         const bool player=live::is_player(*c), ai=live::ai_driving(*c);
-        if((!player&&!ai)||(ai&&!include_ai_now)){reset_car(id);continue;}
+        if(!player&&!ai){
+            if(identities[id])voters[id].discard(circuit);
+            reset_car(id,"role");continue;
+        }
+        if(ai&&!include_ai_now){suspend_car(id,"ai_disabled");continue;}
         const auto& detail=details[id];
         Identity identity{c->participant,player,ai,{}};
         if(detail && live::has(*detail,SWOFTY_LIVE_HAVE_IDENTITY))
             identity.driver=Driver{detail->team_id,detail->driver_id,detail->race_number};
-        if(!identities[id]||*identities[id]!=identity){reset_car(id);identities[id]=identity;}
+        // Missing optional details are not a driver substitution. Keep the
+        // last known details to detect a conflict when they return.
+        auto& old=identities[id];
+        if(old && (old->participant!=identity.participant || old->player!=player ||
+           old->ai!=ai || (old->driver && identity.driver && old->driver!=identity.driver))){
+            voters[id].discard(circuit);
+            reset_car(id,"identity");
+        }
+        if(!old || identity.driver)old=identity;
         if(!probe_now)probed[id]=false;
         if(probe_now&&log_now&&!probed[id]){ers::probe_car_ops(ops,*c);probed[id]=true;}
         ers::Sample sample;
@@ -373,6 +431,26 @@ void frame(double dt, void*) {
         sample.deploy_w=c->ers_deploy;sample.max_deploy_w=c->ers_max_deploy;sample.throttle=c->throttle;sample.brake=c->brake;sample.dt=step;
         const bool on_straight=live::has(*c,SWOFTY_LIVE_HAVE_STEER) && std::abs(c->steer)<=0.10 &&
                                c->throttle>=0.90 && c->brake<=0.02;
+        auto& t=timelines[id];
+        if(sample.lap>=0 && sample.pos>=0 && sample.pos<1){
+            if(t.lap>=0 && (sample.lap<t.lap || (sample.lap==t.lap && sample.pos+1e-5<t.pos))){
+                cut(id,"rewind");
+                voters[id].rewind(circuit,sample.lap,sample.pos);
+                learners[id].rewind(sample.lap);
+                trajectories[id]={};
+                swofty::log("[adaptive-ers-rollback] car=%u lap=%d pos=%.5f ready=%u",id,sample.lap,sample.pos,voters[id].ready);
+            }
+            t.lap=sample.lap;t.pos=sample.pos;
+        }
+        if(sample.capacity_j>0 && std::isfinite(sample.capacity_j)){
+            if(t.capacity && std::abs(sample.capacity_j-t.capacity)>1){
+                cut(id,"capacity");
+                voters[id].discard(circuit);
+                learners[id].reset();
+                t.capacity=0;
+            }
+            if(!t.capacity)t.capacity=sample.capacity_j;
+        }
         const auto d=ers::evaluate(states[id],sample,nullptr,cfg);
         std::optional<ers::StrategyMode> mode;
         if(d.reason!=ers::Reason::invalid){
@@ -382,15 +460,30 @@ void frame(double dt, void*) {
                 mode=ers::ai_strategy(ai_strategies[id],session_kind,qualifying_phase(detail),sample.store_j/sample.capacity_j,base);
         }else ai_strategies[id]={};
         const auto setpoints=ers::strategy_setpoints(mode.value_or(ers::StrategyMode::race),base).value_or(base);
-        if(learn_now && d.reason!=ers::Reason::invalid && grid_ok && !(player && ai)){
-            circuit.observe(voters[id],sample.lap,sample.pos,sample.throttle>=.90 && sample.brake<=.02,c->speed);
-        }else voters[id].interrupt();
-        if(!learn_now||d.reason==ers::Reason::invalid){
-            // Drop the damaged energy interval. Geometry remains independent.
-            if(!learn_now)learners[id].reset();
-            else learners[id].interrupt();
-        } else if(auto lap=learners[id].feed({c->lap,c->ers_mode,sample.pos,sample.store_j,sample.capacity_j,step,on_straight,layers.has_lease(id),
-                                            sample.throttle,sample.brake,sample.deploy_w,sample.max_deploy_w})){
+        const bool valid=d.reason!=ers::Reason::invalid && !(player && ai) &&
+            (grid_ok || (!control && player && !include_ai_now));
+        if(t.controlled!=control){
+            ++t.epoch;
+            voters[id].interrupt();
+            responses[id].interrupt();
+            t.controlled=control;
+        }
+        const ers::EnergyPoint point{c->lap,c->ers_mode,sample.pos,sample.store_j,sample.capacity_j,
+            step,on_straight,control || layers.has_lease(id),sample.throttle,sample.brake,sample.deploy_w,sample.max_deploy_w};
+        if(!valid)cut(id,!sample.active ? "inactive" : "invalid_snapshot");
+        else t.interrupted=false;
+        if(!learn_now){
+            if(learning_active[id]){
+                voters[id].discard(circuit);
+                learners[id].reset();
+                swofty::log("[adaptive-ers-reset] car=%u reason=learning_disabled",id);
+            }
+            learning_active[id]=false;
+        }else if(valid){
+            learning_active[id]=true;
+            voters[id].observe(circuit,point,c->speed);
+        }
+        if(learn_now && valid)if(auto lap=learners[id].feed(point)){
             const auto& stats=learners[id].modes[lap->raw_mode];
             std::ostringstream row;
             row<<"[adaptive-ers-energy] car="<<id<<" lap="<<lap->lap<<" raw_mode="<<lap->raw_mode<<" count="<<stats.count
@@ -417,7 +510,7 @@ void frame(double dt, void*) {
             }
         }
         auto& trajectory=trajectories[id];
-        if(!mode)trajectory={};
+        if(!mode && d.reason!=ers::Reason::invalid)trajectory={};
         auto& feedback=responses[id];
         std::optional<ers::StrategyInput> input;
         const double run_s=learn_now && mode && sample.throttle>=.9 && sample.brake<=.02 ?
@@ -506,13 +599,13 @@ void frame(double dt, void*) {
             " store_j=%.0f capacity_j=%.0f deploy_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f max_w=%.0f"
             " speed_mps=%.2f throttle=%.2f brake=%.2f strategy=%s finish_target_pct=%.1f"
             " plan_source=%s requested_scale=%.2f layer=%s applied_scale=%.2f gate=%s reason=%s applied_floor=%.2f road_laps=%u budget=%s"
-            " run_s=%.2f residual_s=%.2f blocked_s=%.2f%s",
+            " run_s=%.2f residual_s=%.2f blocked_s=%.2f coverage_pct=%.2f%s",
             id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,
             c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,
             mode?ers::name(*mode):"native",100.*setpoints.finish,source,strategy?strategy->scale:1.,
             ers::name(layers.status(id)),layers.applied_scale(id),gate?gate:"eligible",ers::name(d.reason),layers.applied_floor(id),
             c->ers_mode>=0 && c->ers_mode<4 ? learners[id].road_modes[c->ers_mode].count : 0u,
-            strategy?strategy->budget_source:"none",run_s,feedback.tail_s,feedback.blocked_s,forecast_fields);
+            strategy?strategy->budget_source:"none",run_s,feedback.tail_s,feedback.blocked_s,100.*voters[id].ready/ers::road_cells,forecast_fields);
     }
 }
 }

@@ -68,7 +68,9 @@ def read_lap(path, lap, control):
 
 def stable(previous, current):
     # The current sample sees the prior command. Avoid shifts, gaps and mode changes.
-    return (current["t_s"] - previous["t_s"] <= 0.25
+    return (0 < current["t_s"] - previous["t_s"] <= 0.25
+            and previous.get("epoch") == current.get("epoch")
+            and previous.get("assist") == current.get("assist")
             and previous["gear"] == current["gear"] and current["gear"] in range(1, 9)
             and previous["raw_mode"] == current["raw_mode"] and current["raw_mode"] in (1, 3)
             and previous["strategy"] == current["strategy"]
@@ -87,11 +89,13 @@ def power_fields(previous, current):
     maximum = value(previous, "max_w")
     planner = value(previous, "planner_w")
     cell = value(previous, "applied_cell")
-    nominal = maximum * cell if maximum and cell is not None and cell > 0 else None
+    nominal = maximum * cell if maximum and cell is not None and cell >= 0 else None
     return dict(prior_base_cell=value(previous, "base_cell"), prior_applied_cell=cell,
                 prior_target_soc_pct=value(previous, "target_soc_pct"),
                 prior_planner_kw=None if planner is None else planner / 1000,
                 prior_nominal_kw=None if nominal is None else nominal / 1000,
+                residual_kw=current["deploy_w"]/1000 if nominal == 0 else None,
+                slew_kw_s=(current["deploy_w"]-previous["deploy_w"])/(1000*(current["t_s"]-previous["t_s"])),
                 delivered_fraction=None if not nominal else current["deploy_w"] / nominal)
 
 

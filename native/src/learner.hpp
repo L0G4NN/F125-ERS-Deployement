@@ -1,6 +1,7 @@
 #pragma once
 #include "priority.hpp"
 #include <array>
+#include <deque>
 #include <bitset>
 #include <cmath>
 #include <cstdint>
@@ -67,6 +68,23 @@ class Learner {
         for(int i=first;i<int(road_cells)&&(i+0.5)/road_cells<=end;++i)
             straight_cells.set(i,straight);
     }
+    struct Completed { LapEnergy lap; OpportunityLap demand; };
+    std::deque<Completed> completed;
+    void accumulate(const LapEnergy& lap,const OpportunityLap& demand){
+        const auto mode=lap.raw_mode;
+        auto& road=road_modes[mode];
+        road.add_geometry(lap.straight_cells);
+        if(lap.energy_eligible){
+            modes[mode].add(lap);
+            if(!lap.controlled)stock_modes[mode].add(lap);
+        }
+        priorities[mode].add(demand,road.straight_votes,road.count);
+    }
+    void rebuild(){
+        modes={};stock_modes={};road_modes={};
+        for(auto& profile:priorities)profile.reset();
+        for(const auto& item:completed)accumulate(item.lap,item.demand);
+    }
     unsigned next=0; // 0 means waiting for an observed lap crossing
 public:
     std::array<EnergyStats,4> modes{}, stock_modes{}, road_modes{};
@@ -75,16 +93,22 @@ public:
     void reset(){
         interrupt();
         reference_capacity.reset();
-        modes={};
-        stock_modes={};
-        road_modes={};
-        for(auto& profile:priorities)profile.reset();
+        completed.clear();
+        rebuild();
+    }
+    bool rewind(int lap){
+        if(lap<0 || completed.empty() || completed.back().lap.lap<lap)return false;
+        interrupt();
+        while(!completed.empty() && completed.back().lap.lap>=lap)completed.pop_back();
+        rebuild();
+        return true;
     }
     std::optional<LapEnergy> feed(EnergyPoint p){
         if(p.lap<0||p.raw_mode<0||p.raw_mode>3||!std::isfinite(p.fraction)||p.fraction<0||p.fraction>=1||!std::isfinite(p.joules)||!std::isfinite(p.capacity)||p.capacity<=0||p.joules<0||p.joules>p.capacity||!std::isfinite(p.dt)||p.dt<=0||p.dt>0.3){interrupt();return {};}
         // Keep every lap backing a forecast on the same battery capacity, including across mode changes.
         if(reference_capacity && std::abs(p.capacity-*reference_capacity)>1)reset();
         if(!reference_capacity)reference_capacity=p.capacity;
+        rewind(p.lap);
         if(!previous){previous=p;return {};}
         const auto a=*previous;
         const int laps=p.lap-a.lap;
@@ -92,7 +116,7 @@ public:
         const double end=p.fraction+(wrap?1.:0.);
         const double span=end-a.fraction;
         if(laps<0||laps>1||span < -1e-5||span>0.03){
-            reset();reference_capacity=p.capacity;previous=p;return {};
+            interrupt();previous=p;return {};
         }
         const bool same_mode=p.raw_mode==a.raw_mode;
         // An interval straddling the timing line can affect both laps.
@@ -133,18 +157,15 @@ public:
                 lap.finish_store_j=boundary.back();
                 lap.controlled=controlled_lap;
                 lap.energy_eligible=energy_eligible;
-                auto& road=road_modes[mode];
-                road.add_geometry(straight_cells);
                 if(energy_eligible){
-                    auto& stats=modes[mode];
-                    if(auto prior=stats.forecast(0,boundary.front(),start_capacity))
+                    if(auto prior=modes[mode].forecast(0,boundary.front(),start_capacity))
                         lap.finish_error_j=prior->finish_j-boundary.back();
-                    stats.add(lap);
-                    if(!lap.controlled)stock_modes[mode].add(lap);
                 }
                 opportunities.observed_j=native_j[mode];
                 opportunities.reference_j=reference_j[mode];
-                priorities[mode].add(opportunities,road.straight_votes,road.count);
+                if(completed.size()>=128){completed.pop_front();rebuild();}
+                completed.push_back({lap,opportunities});
+                accumulate(lap,opportunities);
                 result=lap;
             }
             straight_cells.reset();

@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from compare_traces import compare, read_lap
+from response import intervals
 
 
 def trace(active):
@@ -51,6 +52,27 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(first["prior_nominal_kw"], 350)
         self.assertAlmostEqual(first["delivered_fraction"], .404)
         self.assertIsNone(second["prior_applied_cell"])
+
+    def test_residual_and_epoch(self):
+        data = trace(1).replace(" track=", " epoch=4 max_w=350000 applied_cell=0 track=")
+        samples = list(intervals(data.splitlines()))
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(samples[-1]["prior_nominal_kw"], 0)
+        self.assertEqual(samples[-1]["residual_kw"], 100)
+        self.assertIsNone(samples[-1]["delivered_fraction"])
+        self.assertAlmostEqual(samples[-1]["zero_command_s"], .2)
+        changed = data.replace("epoch=4", "epoch=3", 1)
+        self.assertEqual(len(list(intervals(changed.splitlines()))), 1)
+        self.assertEqual(len(compare(self.load(trace(0), 0), self.load(changed))), 1)
+        stock = list(intervals(trace(0).splitlines()))
+        self.assertIsNone(stock[0]["prior_nominal_kw"])
+
+    def test_overtake_and_rewind(self):
+        data = trace(1).replace("raw_mode=1", "raw_mode=2", 1)
+        samples = list(intervals(data.splitlines()))
+        self.assertEqual(len(samples), 1)
+        self.assertAlmostEqual(samples[0]["since_overtake_s"], .2)
+        self.assertFalse(list(intervals(data.replace("dist_m=117", "dist_m=1").splitlines())))
 
     def test_floor(self):
         stock = self.load(trace(0), 0)

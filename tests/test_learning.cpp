@@ -10,7 +10,11 @@ int main(){
     assert(a.modes[1].count==2&&b.modes[1].count==0);
     for(double x:a.modes[1].mean)assert(std::abs(x-6250.)<1e-5);
     assert(a.modes[1].sd(0)<1e-5);
-    a.feed(point(2,50));assert(a.modes[1].count==0); // rewind invalidates all prior learning
+    a.interrupt();
+    a.feed(point(2,50)); // Invalidate lap 2 even when a telemetry gap masks the rewind.
+    assert(a.modes[1].count==1 && a.stock_modes[1].count==1 && a.road_modes[1].count==1);
+    a.feed(point(1,90));
+    assert(a.modes[1].count==0 && !a.priorities[1].remaining(0.,1.,true,350000));
     for(int lap=0;lap<4;++lap)for(int i=0;i<100;++i)b.feed(point(lap,i,i==50?2:1));
     assert(b.modes[1].count==0&&b.modes[2].count==0);
     b.reset();for(int lap=0;lap<4;++lap)for(int i=0;i<100;++i){if(i==50)b.interrupt();else b.feed(point(lap,i));}

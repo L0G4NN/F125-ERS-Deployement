@@ -2,7 +2,7 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.6 |
+| Revision | 2.7 |
 | Updated | 13 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
 | Development preview | v0.12.0 preview |
@@ -15,7 +15,11 @@
 
 ### 0.12.0 measured response and circuit learning
 
-This revision takes precedence over earlier controller descriptions. In 128 distance cells, accept a vote at a midpoint crossed by consecutive valid samples within 1.5% of the lap. Both samples require at least 90% throttle and at most 2% brake to vote for acceleration. Count each vehicle slot once per lap per cell. Require two observations and a two-thirds majority. An unknown endpoint disables shared pacing. Timing line crossings terminate the horizon. Per-track cache keys include a hash of the name and length rounded to a decimetre.
+This revision takes precedence over earlier controller descriptions. In 128 distance cells, accept a vote only after both boundaries and the entire interval have been observed with consecutive valid samples no more than 0.25 s and 1.5% of the lap apart. All samples require at least 90% throttle and at most 2% brake to vote for acceleration. Count each vehicle slot once per lap per cell. Require two observations and a two-thirds majority. An unknown endpoint disables shared pacing. Timing line crossings terminate the horizon. Per-track cache keys include a hash of the name and length rounded to a decimetre.
+
+Keep reversible, per-car journals of up to 16,384 completed sections and 128 completed laps. Discard partial intervals on gaps. Rewinds remove passes ending beyond the restored position and remove whole laps from the restored lap onwards. Recompute whole-lap statistics from retained laps. A verified identity or capacity change clears that car’s personal estimates. Unavailable optional driver details retain the previous identity until conflicting evidence arrives. Always release layers on lost required data.
+
+Separate Medium and Hotlap section forecasts by control state. Use interpolated battery change and time-weighted nonnegative deployment, including zero output. A mixed-mode cell can contribute geometry only. Score each new traversal against at least three previous matching visits before incorporating it. The section forecasts are diagnostic. Whole-lap priority calibration includes measured zero deployment under native full throttle and excludes controlled intervals.
 
 On full throttle, estimate seconds to the next lift with current and observed cell speeds. Pace available energy over that interval. Only consecutive valid gear and mode samples inform response. Positive measured delivery can relax this extra cap within the original planner limit. Half a second of recovery at a verified setting of at least 0.95, with sufficient charge, halves that future cell's weight for the affected car and native mode. Delivery above 50 kW clears the mark. This redistributes opportunity when the game limits deployment. It cannot force the game to deploy.
 

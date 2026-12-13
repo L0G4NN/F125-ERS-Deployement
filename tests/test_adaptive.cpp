@@ -4,11 +4,11 @@ using namespace ers;
 
 int main(){
     Circuit map;
-    RoadVoter player,ai;
+    Sections player,ai;
     // Two cars traversing the same section. Rewinding a single car cannot
     // confirm its own vote. The observed lift must also have a quorum.
-    auto run=[&](RoadVoter& v,int lap){
-        for(int i=0;i<=20;++i)map.observe(v,lap,i/128.,i<20,80);
+    auto run=[&](Sections& v,int lap){
+        for(int i=0;i<=20;++i)v.observe(map,{lap,1,i/128.,3e6,4e6,.1,true,false,i<20?1.:0.,0.,0.,350000},80);
     };
     run(player,0);
     player.interrupt();
@@ -25,8 +25,8 @@ int main(){
     auto broken=map.encode();
     broken[6]='Z';
     assert(!loaded.decode(broken) && !loaded.decode("ERS12") && loaded.straight(4));
-    map.observe(player,1,.4,true,80);
-    map.observe(player,1,.6,true,80);
+    player.observe(map,{1,1,.4,3e6,4e6,.1},80);
+    player.observe(map,{1,1,.6,3e6,4e6,.1},80);
     assert(!map.known(64));
 
     StrategyInput in{StrategyMode::qualify,{},.1,7007.5,80,4e6,4e6,0,350000,1,0,.1,true};

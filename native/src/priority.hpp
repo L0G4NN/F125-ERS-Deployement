@@ -28,7 +28,7 @@ struct OpportunityLap {
         const bool braking=brake>0.02;
         const bool full=throttle>=0.90;
         const double seconds=braking || throttle<0.5 ? 0. : dt*throttle;
-        if(!controlled && full && seconds>0 && native_w>0){
+        if(!controlled && full && seconds>0 && native_w>=0){
             const double fraction=(end-begin)/span;
             observed_j+=native_w*dt*fraction;
             reference_j+=maximum_w*seconds*fraction;

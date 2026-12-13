@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.6](docs/SPECIFICATION.md)** · 13 December 2026
+**[Development specification, revision 2.7](docs/SPECIFICATION.md)** · 13 December 2026
 
 ## 0.12.0 development preview
 
@@ -26,11 +26,18 @@ You can select Charge on a Bahrain out-lap and switch to Qualify before the fina
 
 ## Spa feedback changes
 
-With **Learn observed lap energy** enabled, two independent passes can confirm a full-throttle section and its end, even across separate cars. A flashback interrupts sampling without deleting confirmed cells. A successful save logs `saved geometry` at session end. Swofty stores these small `ers-road-*.dat` files in the addon folder. If storage is unavailable, the current map stays in memory. Only section votes and observed speeds are shared. Energy history and power response stay private to each car.
+With **Learn observed lap energy** enabled, two independent passes can confirm a full-throttle section and its end, even across separate cars. A flashback removes superseded sections and laps for that car. Earlier observations survive. A successful save logs `saved geometry` at session end. Swofty stores these small `ers-road-*.dat` files in the addon folder. If storage is unavailable, the current map stays in memory. Only section votes and observed speeds are shared. Energy history and power response stay private to each car.
 
 After Overtake ends, the controller immediately considers the electrical power still being delivered. It starts with 1.5 seconds of protection (at least 2 seconds immediately after high-power Overtake), extending to 2.5 seconds if output persists after a verified zero setting. Native Overtake retains control while selected. The game can continue deploying or harvesting even when the gear setting changes. SOC targets are planning goals.
 
 For a Spa check, compare `run_s` (effective acceleration time), `lag_s` (reserve protection), `residual_s` (delivery after a zero setting) and `blocked_s` (recovery under a near-full setting). `shared_run` paces an acceleration zone. `response_cap` trims demand and `residual_cut` holds a zero request until charge recovers or the driver lifts. Keep the original trace for comparison and record any manual Overtake use.
+
+## What to look for in v0.12.0
+
+- Each car learns individual sections between two observed boundaries. `coverage_pct` shows the share of 128 sections with at least three passes by this car across modes. `ready_cells` is the count. A driver can reach full coverage even when pits or flashbacks interrupted every lap.
+- Geometry helps estimate acceleration time. The separate section power and net-energy predictions run in observation mode. `power_error_w` and `net_error_j` report the measured value minus the previous mean on completion of a section with at least three earlier matching passes. A positive net error means the car spent more battery than predicted. `section_finish_j` estimates the charge at the line only when every remaining section has enough observations for this native mode and control state. Unknown values appear as `nan`.
+- Stock and controlled samples stay separate. Mixed native modes contribute geometry only to the section model. The original whole-lap planner still requires complete laps. A flashback removes each affected car’s later votes and forecasts. An interruption discards the in-progress interval. A confirmed change of driver starts a fresh private history. Optional driver metadata can disappear without resetting the SOC target.
+- Check `[adaptive-ers-reset]` and `[adaptive-ers-rollback]` for interruptions and rewinds. The trace includes steering, an interruption counter (`epoch`), assist state and remaining allowances (`deploy_left_j`, `harvest_left_j`) when readable. The new cache schema ignores older midpoint maps.
 
 ## How the profile develops
 
@@ -62,6 +69,16 @@ In `swofty/loader.log`, per-car records include the strategy, finish target, req
 Align runs by lap and `dist_m`. The snapshot records actual deployment and recovery **before** the controller processes that sample. `prior_scale` is the addon's last known scale for the slot on entry to the decision. `requested_scale` is the planner's estimate, including in stock runs. `layer` and `applied_scale` describe the result for subsequent physics updates. A `cleanup_pending` scale or unavailable request is reported as NaN. `budget`, `corner_adjusted` and `reserve_limited` explain how the planner chose the request. Check `prior_floor` and `applied_floor` alongside the scale. A scale of 1 can accompany a raised gear setting. A floor of zero means no confirmed minimum. Check the layer status for failed or pending writes. Paused, stale or rejected snapshots produce gaps. Use `seq`, monotonic wall time `t_s`, session generation and participant ID to spot discontinuities.
 
 To investigate the Silverstone power plateau, check `target_soc_pct`, `planner_w`, `base_cell` and `applied_cell`. The last two fields are available on verified active layers. The comparison CSV aligns the previous sample's cell times maximum power with the next measured deployment. A low delivered fraction can reflect track factors, game limits or timing. The SDK exposes no separate instantaneous track factor. Use the optional field probe to check the car's deployment allowance.
+
+### Inspect one capture
+
+```sh
+python tools/response.py loader.log response.csv
+```
+
+The CSV links each verified command to the next measurement in the same gear and native mode. It includes the change in measured kW per second, time since the last observed Overtake sample, and time under a confirmed zero setting. Recovery and residual counts describe samples, so consecutive rows can describe one event. A missing gear setting stays unknown. Inspect repeated attempts separately using the source row numbers.
+
+For validation, collect matched offline runs with strategies off, strategies on with straight assist off, and both on. Use the same setup, native mode, weather, fuel and tyres. Compare at similar SOC, speed and distance. Repeat with a selected AI car. Check the end of Spa’s lap for recovery and the exit from La Source for residual output. Mark manual Boost use separately.
 
 ### Compare two captures
 

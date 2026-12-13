@@ -4,7 +4,19 @@
 #include <swofty/mixin.hpp>
 #include <swofty/live.hpp>
 #include <cmath>
+#include <limits>
 namespace ers {
+inline double read_deploy_limit(const SwoftyCarOps* api,const swofty::live::Car& c){
+    void* handle=nullptr;
+    uint32_t ai=0;
+    float limit=0;
+    if(api && api->version>=2 && api->available && api->available()==1 && api->car && api->get &&
+       api->car(c.vehicle,&handle,&ai)==SWOFTY_ASSET_OK && handle &&
+       ai==uint32_t(swofty::live::ai_driving(c)) &&
+       api->get(c.vehicle,handle,SWOFTY_CAR_ERS_DEPLOY_LIMIT,&limit)==SWOFTY_ASSET_OK &&
+       std::isfinite(limit) && limit>0)return limit;
+    return std::numeric_limits<double>::quiet_NaN();
+}
 inline void probe_car_ops(const SwoftyCarOps* api,const swofty::live::Car& c){
     if(!api||api->version<2||!api->available||!api->available()||!api->car||!api->get||!api->field){
         swofty::log("[adaptive-ers-probe] car=%u car_ops unavailable",c.vehicle);return;

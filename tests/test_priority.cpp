@@ -5,6 +5,11 @@
 int main(){
     using namespace ers;
     auto close=[](double a,double b){return std::abs(a-b)<1e-6;};
+    OpportunityLap zero;
+    zero.record(0.,.01,.01,.1,1.,0.,0.,0.,350000,false);
+    assert(zero.reference_j==35000 && zero.observed_j==0);
+    zero.record(.01,.02,.01,.1,1.,0.,0.,0.,350000,true);
+    assert(zero.reference_j==35000 && zero.observed_j==0);
     OpportunityLap line;
     // Split one braking interval over two cells, then ignore a non-braking rise.
     line.record(0.,2./road_cells,2./road_cells,.1,0.,.8,20000,0.,350000,true);

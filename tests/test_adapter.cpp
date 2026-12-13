@@ -86,6 +86,7 @@ SwoftyCarOps fake_ops() {
     ops.get = [](uint32_t id, const void* handle, uint32_t field, float* out) -> int {
         auto* drive = cells(id);
         assert(drive && drive == handle);
+        if(field==SWOFTY_CAR_ERS_DEPLOY_LIMIT){*out=13000000;return SWOFTY_ASSET_OK;}
         *out = deployment_cell(*drive, field);
         return SWOFTY_ASSET_OK;
     };
@@ -531,6 +532,11 @@ void test_eligibility() {
     advance(1);
     active();
     const auto token=tokens.begin()->first;
+    player_detail.have &= ~SWOFTY_LIVE_HAVE_IDENTITY;
+    advance(1);
+    active();
+    assert(tokens.begin()->first==token); // Missing optional metadata alone is not a swap.
+    player_detail.have |= SWOFTY_LIVE_HAVE_IDENTITY;
     ++player_detail.driver_id;
     advance(1);
     active();
@@ -609,6 +615,8 @@ void test_trace() {
     assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
     assert(has("layer=native applied_scale=1.00") && tokens.empty());
     assert(has("track_m=") && has("driver_id=-1 track=test"));
+    assert(has("epoch=") && has("steer=") && has("coverage_pct=0.00"));
+    assert(has("deploy_left_j=12876544 harvest_left_j=3345679"));
     assert(has("prior_floor=0.00 applied_floor=0.00 harvest_streak_s=0.00"));
     assert(has("gate=stock") && has("deployed_lap_j=123456 harvested_lap_j=654321 harvest_limit_j=4000000"));
     tick(0.1,nullptr);
@@ -830,6 +838,11 @@ int main() {
     fire(SWOFTY_EVENT_PAUSE);
     advance(5);
     fire(SWOFTY_EVENT_RESUME);
+    advance(12);
+    assert(last_player_row.find("learned_laps=")!=std::string::npos);
+    coherent=false;
+    advance(1);
+    coherent=true;
     advance(12);
     assert(last_player_row.find("learned_laps=")!=std::string::npos);
     track_length_m+=20;

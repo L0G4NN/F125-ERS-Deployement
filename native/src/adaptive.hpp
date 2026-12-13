@@ -1,88 +1,8 @@
 #pragma once
 #include "strategy.hpp"
-#include <string>
-#include <string_view>
+#include "sections.hpp"
 
 namespace ers {
-// Only road geometry is shared. Each voter contributes at most once per cell
-// per lap, even if a flashback repeats the same section.
-struct RoadVoter {
-    std::array<int,road_cells> last{};
-    int lap=-1;
-    double pos{};
-    bool open{};
-    void interrupt(){lap=-1;}
-};
-class Circuit {
-    std::array<unsigned char,road_cells> yes{}, seen{};
-    std::array<unsigned char,road_cells> speed{};
-public:
-    bool dirty{};
-    bool known(unsigned i) const {return seen[i]>=2;}
-    bool straight(unsigned i) const {return known(i) && 3*yes[i]>=2*seen[i];}
-    void vote(unsigned i,bool open,double velocity){
-        if(open && velocity>=10 && velocity<=120)
-            speed[i]=static_cast<unsigned char>(std::round(speed[i] ? .75*speed[i]+.25*velocity : velocity));
-        if(seen[i]>=12){
-            yes[i]=(yes[i]+1)/2;
-            seen[i]=6;
-        }
-        ++seen[i];
-        yes[i]+=open;
-        dirty=true;
-    }
-    void observe(RoadVoter& v,int lap,double pos,bool open,double velocity){
-        if(lap<0 || !(pos>=0 && pos<1)){v.interrupt();return;}
-        if(v.lap==lap && pos>v.pos && pos-v.pos<=.015){
-            unsigned i=unsigned(v.pos*road_cells);
-            if((i+.5)/road_cells<v.pos)++i;
-            for(;i<road_cells && (i+.5)/road_cells<pos;++i){
-                if(v.last[i]>lap)continue;
-                v.last[i]=lap==INT32_MAX ? lap : lap+1;
-                vote(i,v.open && open,velocity);
-            }
-        }
-        v.lap=lap;v.pos=pos;v.open=open;
-    }
-    // Estimate time to the next confirmed lift across full-throttle bends.
-    // A failed full request discounts only future cells, never the current one.
-    double horizon(double pos,double length,double velocity,
-                   const std::bitset<road_cells>& refused) const {
-        if(!(pos>=0 && pos<1 && velocity>0))return 0;
-        const double start=pos*road_cells;
-        const unsigned first=unsigned(start);
-        unsigned end=first;
-        double seconds=0;
-        while(end<road_cells && straight(end)){
-            const double fraction=end==first ? end+1.-start : 1.;
-            const double rate=end==first || !speed[end] ? velocity : speed[end];
-            seconds+=fraction*(end>first && refused[end] ? .5 : 1.)/rate;
-            ++end;
-        }
-        if(end<road_cells && !known(end))return 0;
-        return seconds*length/road_cells;
-    }
-    std::string encode() const {
-        std::string out="ERS12";
-        for(unsigned i=0;i<road_cells;++i){
-            out+=char('A'+seen[i]);out+=char('A'+yes[i]);out+=char(speed[i]);
-        }
-        return out;
-    }
-    bool decode(std::string_view data){
-        if(data.size()!=5+3*road_cells || !data.starts_with("ERS12"))return false;
-        Circuit tmp;
-        for(unsigned i=0;i<road_cells;++i){
-            int n=data[5+i*3]-'A', y=data[6+i*3]-'A';
-            if(n<0 || n>12 || y<0 || y>n)return false;
-            tmp.seen[i]=n;tmp.yes[i]=y;
-            tmp.speed[i]=static_cast<unsigned char>(data[7+i*3]);
-            if(tmp.speed[i]>120 || (tmp.speed[i] && tmp.speed[i]<10))return false;
-        }
-        *this=tmp;return true;
-    }
-};
-
 // Per vehicle. Track delayed output only across consecutive verified commands.
 // Do not integrate a positive error into an ever increasing power request.
 struct Response {
