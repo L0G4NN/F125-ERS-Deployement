@@ -1,4 +1,4 @@
-"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.13.0 loader logs."""
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 and later loader logs."""
 import argparse
 import csv
 import math
@@ -25,7 +25,7 @@ def read_lap(path, lap, control):
             fields["track"] = track.strip()
             try:
                 if not fields["track"]:
-                    raise ValueError("missing track (use complete 0.7.1 through 0.13.0 trace lines)")
+                    raise ValueError("missing track (use complete 0.7.1 and later trace lines)")
                 if fields["control"] != str(control):
                     raise ValueError("unexpected Apply ERS strategies setting")
                 for key in NUMBERS:
@@ -102,18 +102,30 @@ def power_fields(previous, current):
 def compare(stock, active):
     if stock[0]["identity"] != active[0]["identity"]:
         raise ValueError("different track, session type, car, driver, role or battery capacity")
-    distances = [p["dist_m"] for p in stock]
+    # Index only stable endpoints. A closer shift or mode change must not
+    # hide another compatible sample in the same 10 m window.
+    groups = {}
+    for prev, row in zip(stock, stock[1:]):
+        if stable(prev, row):
+            distances, rows = groups.setdefault((row["gear"], row["raw_mode"]), ([], []))
+            distances.append(row["dist_m"])
+            rows.append(row)
     pairs = []
+    eligible = compatible = 0
     for previous, current in zip(active, active[1:]):
         if not stable(previous, current):
             continue
+        eligible += 1
+        group = groups.get((current["gear"], current["raw_mode"]))
+        if not group:
+            continue
+        compatible += 1
+        distances, rows = group
         at = current["dist_m"]
         right = bisect_left(distances, at)
-        candidates = [i for i in (right - 1, right) if 0 <= i < len(stock)]
-        i = min(candidates, key=lambda j: abs(distances[j] - at))
-        reference = stock[i]
-        if (i == 0 or abs(distances[i] - at) > 10 or not stable(stock[i - 1], reference)
-                or current["gear"] != reference["gear"] or current["raw_mode"] != reference["raw_mode"]):
+        candidates = rows[max(0, right - 1):right + 1]
+        reference = min(candidates, key=lambda row: abs(row["dist_m"] - at))
+        if abs(reference["dist_m"] - at) > 10:
             continue
         pairs.append(dict(
             dist_m=at, stock_dist_m=reference["dist_m"], gear=current["gear"], raw_mode=current["raw_mode"],
@@ -126,7 +138,8 @@ def compare(stock, active):
             prior_ai_intent=previous.get("ai_intent"),
             **power_fields(previous, current)))
     if not pairs:
-        raise ValueError("no matching full-throttle samples within 10 m in the same gear and native mode")
+        raise ValueError(f"0 matches. Active intervals: {len(active)-1}, stable full-throttle: {eligible}, "
+                         f"with stable stock gear/mode: {compatible}, within 10 m: 0")
     return pairs
 
 

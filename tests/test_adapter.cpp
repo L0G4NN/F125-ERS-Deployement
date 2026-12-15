@@ -43,7 +43,7 @@ unsigned total_laps=0;
 float ai_offset=0;
 bool trace_enabled = false;
 int trace_vehicle = -1;
-unsigned trace_rows = 0;
+unsigned trace_rows = 0, trace_starts = 0, trace_resets = 0;
 std::string last_trace;
 std::string last_player_row, last_energy_row, last_map_row;
 SwoftyFrameFn tick = nullptr;
@@ -222,6 +222,8 @@ void capture_log(const char* format, ...) {
     va_start(args,format);
     std::vsnprintf(line,sizeof line,format,args);
     va_end(args);
+    if(std::strstr(line,"[adaptive-ers] trace started"))++trace_starts;
+    if(std::strstr(line,"[adaptive-ers] trace reset"))++trace_resets;
     if(std::strstr(line,"[adaptive-ers-trace]")){
         ++trace_rows;
         last_trace=line;
@@ -731,6 +733,7 @@ void test_trace() {
     advance(1);
     trace_enabled=true;
     advance(1);
+    assert(trace_starts==2 && trace_resets==1);
     assert(trace_rows==6008 && has("row=1 t_s=0.000"));
     fire(SWOFTY_EVENT_SESSION_END);
     trace_enabled=false;

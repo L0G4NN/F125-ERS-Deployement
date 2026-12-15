@@ -1,0 +1,36 @@
+# Adaptive ERS 2026 release history
+
+## 0.13.1
+
+Windows · Offline single-player · Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher.
+
+- Fixed missed telemetry matches near shifts and mode changes. Comparisons now use the nearest stable stock sample within 10 m in the same gear and native mode. If no samples match, the tool reports how many passed each filter.
+- Added trace start and reset messages and reasons for rejected geometry files. Existing geometry files remain compatible.
+- Updated installation links, automated release version checks and added issue templates.
+- Player and AI strategies, default targets, deployment and harvesting behaviour are unchanged from 0.13.0. Live power delivery and AI pace still need matched gameplay evidence.
+
+## 0.13.0
+
+Added independent AI race targets, surplus spending, attack and defence decisions and a final-lap push. Default AI and player Race targets are 15% and 25%.
+
+## 0.12.0
+
+Added measured response protection after Overtake, shared acceleration sections, geometry caching, flashback handling and residual power diagnostics. Removed shadow mode.
+
+## 0.11.0
+
+Introduced proportional straight assistance, per-car charge targets and requested versus delivered power diagnostics.
+
+## 0.10.0
+
+Revised Race assistance and tapering, added provisional geometry after one complete lap and extended optional trace capture to 144,000 samples.
+
+## 0.9.0
+
+Added experimental straight assistance, Overtake-aware learning, pause handling and harvesting diagnostics.
+
+## 0.8.0
+
+Introduced a shared corner and straight energy budget, revised recovery learning and gear restoration.
+
+Earlier milestones are in the [specification](docs/SPECIFICATION.md#12-version-history-and-source-trail).

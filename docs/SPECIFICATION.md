@@ -2,16 +2,20 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.8 |
+| Revision | 2.9 |
 | Updated | 15 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.13.0 preview |
-| Main baseline | v0.12.0 preview |
+| Development preview | v0.13.1 preview |
+| Main baseline | v0.13.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
-| Scope | Offline single-player 2026 ERS cars; player and AI |
+| Scope | Windows only, offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.13.1 Maintenance
+
+The deployment algorithm and defaults remain unchanged. The comparison tool selects the nearest stable stock endpoint within 10 m after filtering by gear and native mode. Equal distances favour the earlier endpoint. Capture starts and resets are logged once per transition. Invalid and incompatible geometry is rejected without migration. The manifest drives the release workflow and the [changelog](../CHANGELOG.md) supplies release notes.
 
 ### 0.13.0 AI race and sprint deployment
 
@@ -143,6 +147,7 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 |---|---:|---|
 | observe | true | Master adaptive ERS + telemetry switch |
 | apply_strategy | true | Enables live eligible deployment layer; off records stock relative to this addon |
+| straight_assist | true | Experimental minimum deployment fraction on eligible straights |
 | include_ai | true | Observe/control eligible AI independently |
 | learn_laps | true | Per-car observed/stock learning |
 | trace_enabled | false | Capture up to 144,000 accepted controller samples for one vehicle in loader.log. Toggle off for a poll and on to rearm. |
@@ -161,7 +166,7 @@ IMPLEMENTED: nominal 10 Hz planner/sample (0.1 s), 1 Hz per-car status log. Boun
 
 Identity combines session generation, session type, track key/length, vehicle slot, participant, player/AI role and available team, driver and race number. The layer also checks the native handle. The SDK may report an unknown participant and no extra identity. Same-role slot reuse can then be indistinguishable without a rebuild event. Reset state on changed track/session, slot reuse, invalid sample, rewind, invalid sequence or relevant capacity change. Session start/end/unload, pause/resume and car built/reset events are registered; rebuild events mark a bit for cleanup at next frame. Ended generation is rejected. Clean up on disable, loss of eligibility, gear/mode changes and unavailable core. Failure to subscribe to any basic session or pause/resume callback disables adjustments. Missing typed car rebuild events are logged. Pausing, deactivating or clearing stale state cannot make a previously seen sequence fresh. An unavailable handle during removal leaves cleanup pending until a different handle or updated cell can be verified.
 
-The grid check requires a local player, matching racer count and matching vehicle and player IDs. All opponents must report AI control. A second human racer blocks adjustments. A grid made up of AI opponents cannot prove a session is offline. Independent offline detection is still required. Verify that addon disable/unload restores native state even when no subsequent frame runs; prove slot reuse and reset ordering with real core. Do not treat cleanup_pending as restored; a failed restore must block reapplication for that slot until confirmed. Decide whether to escalate to global lockout; current live backend is per-slot, unlike the historical portable authority model.
+The grid check requires a local player, matching racer count and matching vehicle and player IDs. All opponents must report AI control. A second human racer blocks adjustments. A grid made up of AI opponents cannot prove a session is offline. Swofty offline play is the supported scope. Keep the grid checks in place. Verify that addon disable/unload restores native state even when no subsequent frame runs; prove slot reuse and reset ordering with real core. Do not treat cleanup_pending as restored; a failed restore must block reapplication for that slot until confirmed. Decide whether to escalate to global lockout; current live backend is per-slot, unlike the historical portable authority model.
 
 ## 7. Automatic profile and energy model
 
@@ -190,7 +195,7 @@ Current live planner withholds positive assist to give native braking recovery a
 
 ## 8. Deployment, clipping and native fallback
 
-IMPLEMENTED: active adapter resolves **ers.medium.gear_1..8** or **ers.hotlap.gear_1..8** via Swofty field lookup and checks ID against the SDK constant; uses per-car layer SCALE on the current forward gear only. Read finite cell, require strictly positive native setting, check role/handle/participant, retain layer token and check scaled cell readback. Actual controller scale is floored to 5% steps in [0,1]; scale=1 restores/keeps native. Scale 0 suppresses eligible positive cell. This is not the earlier 10% prototype cap. It does not boost above native output or change negative harvest cells, raw None, Overtake or unknown modes. Applies only when valid strategy, throttle >=0.5, brake <=0.02 and finite known steering. Release when not eligible. Restore on gear or role changes; retry cleanup after failed/deferred unlayer, retain token when possible and report unknown applied scale if restoration unconfirmed. Core layers may follow slot resets; callback cleanup and actual restoration need game verification.
+IMPLEMENTED: active adapter resolves **ers.medium.gear_1..8** or **ers.hotlap.gear_1..8** via Swofty field lookup and checks ID against the SDK constant; checks the car identity, handle and finite gear fraction before applying a reversible layer. Reduction scales are quantised in 5% steps. With straight assist enabled a minimum fraction can raise the setting above stock even when scale is 1. Raising a negative setting requires sustained recovery or continuation of the same eligible assist. None, Overtake and unknown modes stay native. Applies only when valid strategy, throttle >=0.5, brake <=0.02 and finite known steering. Release when not eligible. Restore on gear or role changes; retry cleanup after failed/deferred unlayer, retain token when possible and report unknown applied scale if restoration unconfirmed. Core layers may follow slot resets; callback cleanup and actual restoration need game verification.
 
 A scale reduction is a strategy request and not necessarily observable clipping. Classify observed events:
 1. Native limit / depletion: game output falls with native limits or actual low SOC.
@@ -210,7 +215,7 @@ PROPOSED editor: Swofty overlay/settings integration displaying circuit layout (
 
 ## 10. Verification and acceptance matrix
 
-CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, portable authority, SDK deployment-layer tests, and Windows registered callback adapter tests; Windows and Ubuntu jobs succeeded at the pinned commit. Artifact is an installable preview ZIP, not a confirmed release. Passing tests demonstrate arithmetic and fake-backend behaviour, not live performance.
+CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, portable authority, SDK deployment-layer tests, and Windows registered callback adapter tests; Windows and Ubuntu jobs succeeded at the pinned commit. The release job verifies the Windows DLL and manifest in both preview packages. Passing tests demonstrate arithmetic and fake-backend behaviour, not live performance.
 
 | ID | Acceptance / evidence needed | Baseline status |
 |---|---|---|
@@ -219,30 +224,30 @@ CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, 
 | A03 | Independent player/AI selection and race hysteresis, qualifying phases | CI VERIFIED fake SDK |
 | A04 | 16/128 learning, capacity and mode isolation, gap/rewind rejection, stock segregation | CI VERIFIED synthetic |
 | A05 | Long/short straight budgeting, timing-line split, recovery saturation/finish shortfall | CI VERIFIED synthetic |
-| A06 | Positive current-gear Medium/Hotlap only, signed cells untouched, identity/readback and cleanup | CI VERIFIED fake SDK; live unproven |
+| A06 | Current-gear Medium/Hotlap only, guarded assist on negative cells, identity/readback and cleanup | CI VERIFIED fake SDK; live unproven |
 | A07 | MFD row changes with actual controls, native ERS and Boost priority on target build | REQUIRED live test |
 | A08 | All eligible 2026 cars deploy/recover as expected; no unexplained slowdown in stock-vs-addon comparison | REQUIRED live test |
 | A09 | No unwanted clipping on high-SOC straight/exit; planned taper traceable to strategy | trace and comparison tool implemented. REQUIRED matched gameplay evidence |
 | A10 | Native fallback on unsupported build, missing data, pause, pit, flag, flashback, reset, session transition, disable/unload | partial mock coverage; REQUIRED live test |
-| A11 | Explicit offline guard and verified boost/override detection | Grid screening implemented. REQUIRED independent offline and Boost detection |
+| A11 | Native Boost and override detection | Grid screening retained. REQUIRED independent Boost validation |
 | A12 | Actual native harvesting, energy/power limits and applicable FIA rule conformance | REQUIRED; no independent live validation |
 | A13 | Automatic profile usable across circuits, including layout without preloaded manual map | synthetic; REQUIRED multi-circuit live |
 | A14 | Graphical editor, persisted custom maps and versioned settings | PROPOSED; not implemented |
 | A15 | Stable performance with full grid across long races, bounded layer/log overhead | Mock endurance covered. REQUIRED in-game benchmark |
 
-Game validation sequence: install the 0.7.1 dev preview in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
+Game validation sequence: install the current preview in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
 
 ## 11. Next work, in order
 
-P0 — Produce actual high-rate traces from stock and active preview; verify offline guard, native boost/mode semantics and core-layer cleanup under rebuild/reset/unload. Review default-on actuation with user. Investigate unknown/missing fields and real AI performance, rather than adding more aggressive changes. No independent FIA compliance claim.
-
-P1 — Calibrate and improve the planner using measured data: separate stock vs controlled histories, confidence/error estimates, protect attack/exit zones, tune reserve targets, taper/hysteresis, avoid over-crediting recovery, benchmark full grid. Compare realistic deployment and natural harvest across race and qualifying. Keep unsupported boost/AI states native until verified.
-
-P2 — Build graphical, editable strategy-specific circuit maps and persistence; validate layout identity and user overrides. Decide whether an actual supported harvest actuator is necessary; implement only after build-specific proof and isolated tests of recovery/torque/lap limits. Maintain native authority and avoid cross-mode contamination.
-
-P3 — Run reproducible multi-track, multi-session game acceptance and compatibility tests, then review dev versus main, reconcile divergent history and create a deliberate PR/release. Do not merge or bump software version as part of this spec-only change.
+- **0.13.1 — Maintenance.** Correct trace matching, add capture and geometry diagnostics, synchronise releases and documentation, and add reporting templates.
+- **0.14.0 — Diagnostics.** Align gameplay footage with logs. Investigate independent Boost detection, MFD input, requested and delivered power, limiting factors, structured export, lap summaries and full-grid CPU and memory overhead. Verify cleanup on reset, rebuild and unload.
+- **0.15.0 — Native control and AI parity.** Review supported SDK capabilities. Measure Medium and Hotlap response separately for player and AI. Quantify control authority, preserve Boost and Overtake and assess alternatives before considering upstream changes.
+- **0.16.0 — Calibration.** Use measured evidence to refine AI energy consumption, straight allocation, recovery forecasts and clipping. Validate qualifying, long races and player/AI parity across circuits.
+- **Later research.** Retain the proposed circuit editor and require independent evidence before changing native harvesting.
 
 ## 12. Version history and source trail
+
+See the [changelog](../CHANGELOG.md) for v0.8.0 onwards.
 
 - v0.1: standalone observation-only per-car predictor, conservative manual shadow zones.
 - v0.2: automatic 16-bin learning, separate modes/cars, initial CI.

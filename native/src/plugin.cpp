@@ -41,7 +41,7 @@ void save_geometry(){
     if(storage && storage->write && swofty::storage::write(circuit_key,circuit.encode())==swofty::storage::Result::ok){
         circuit.dirty=false;
         swofty::log("[adaptive-ers] saved geometry %s",circuit_key.c_str());
-    }else swofty::log("[adaptive-ers] geometry cache unavailable, using memory only");
+    }else swofty::log("[adaptive-ers] geometry write failed, using memory only (%s)",circuit_key.c_str());
 }
 void select_geometry(std::string_view track,double length){
     // Never use a game-supplied string as a filesystem path.
@@ -55,9 +55,22 @@ void select_geometry(std::string_view track,double length){
     for(auto& journal:voters)journal=ers::Sections{};
     char buffer[512];size_t len=0;
     const auto* storage=swofty::storage::detail::table();
-    if(storage && storage->read && swofty::storage::read(key,buffer,sizeof buffer,&len)==swofty::storage::Result::ok &&
-       len<=sizeof buffer && circuit.decode({buffer,len}))
+    if(!storage || !storage->read){
+        swofty::log("[adaptive-ers] geometry storage unavailable, using memory only");
+        return;
+    }
+    const auto result=swofty::storage::read(key,buffer,sizeof buffer,&len);
+    if(result!=swofty::storage::Result::ok || len>sizeof buffer){
+        swofty::log("[adaptive-ers] geometry missing or unreadable %s (result=%d bytes=%zu)",
+                    key.c_str(),static_cast<int>(result),len);
+        return;
+    }
+    const std::string_view data{buffer,len};
+    if(circuit.decode(data))
         swofty::log("[adaptive-ers] loaded geometry %s",key.c_str());
+    else
+        swofty::log("[adaptive-ers] rejected geometry %s (%s), relearning",key.c_str(),
+                    data.starts_with("ERSC") && !data.starts_with("ERSC2") ? "unsupported schema" : "invalid data");
 }
 std::array<ers::State,live::max_cars> states{};
 std::array<ers::Learner,live::max_cars> learners{};
@@ -137,7 +150,10 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
                   bool control, bool accelerating, std::optional<ers::StrategyMode> mode,
                   const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, double run_s, const char* gate) {
     const auto now=std::chrono::steady_clock::now();
-    if(trace_rows==0)trace_start=now;
+    if(trace_rows==0){
+        trace_start=now;
+        swofty::log("[adaptive-ers] trace started car=%u",unsigned(car.vehicle));
+    }
     const double elapsed=std::chrono::duration<double>(now-trace_start).count();
     const auto id=car.vehicle;
     const double unknown=std::numeric_limits<double>::quiet_NaN();
@@ -333,7 +349,10 @@ void frame(double dt, void*) {
     const double remainder=std::max(0.,tick_elapsed-polls*poll_interval);
     tick_elapsed=remainder;
     const bool trace_now=trace_enabled.get();
-    if(!trace_now)trace_rows=0;
+    if(!trace_now && trace_rows){
+        swofty::log("[adaptive-ers] trace reset after %u samples, ready to re-arm",trace_rows);
+        trace_rows=0;
+    }
     const int trace_id=trace_now && trace_rows<trace_limit ? trace_vehicle.get() : -2;
     if(!live::available()){suspend_all("live_unavailable");return;}
     const auto seq=live::frame();
@@ -663,7 +682,7 @@ void frame(double dt, void*) {
 }
 }
 SWOFTY_ON_LOAD {
-    swofty::log("[adaptive-ers] v0.13.0 ERS Strategy");
+    swofty::log("[adaptive-ers] v0.13.1 ERS Strategy");
     lifecycle_ready=true;
     auto subscribe=[](const char* event,SwoftyEventFn callback){
         if(swofty::events::subscribe(event,callback)!=swofty::events::Result::ok){

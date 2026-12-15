@@ -14,6 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - run: python tools/release.py
       - name: Check out Swofty SDK headers
         uses: actions/checkout@v4
         with:
@@ -45,41 +46,50 @@ jobs:
           path: package/
           if-no-files-found: error
 
-  release_0130:
+  release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: manifest
+        run: |
+          version=$(python3 tools/release.py --notes notes.md)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          pattern: Adaptive-ERS-2026-0.13.0-preview
-          merge-multiple: true
+          name: Adaptive-ERS-2026-${{ steps.manifest.outputs.version }}-preview
           path: package
       - name: Publish and verify both tested Windows packages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.manifest.outputs.version }}
         run: |
           set -euo pipefail
-          tag=v0.13.0-preview
-          base=Adaptive-ERS-2026-0.13.0-preview
+          tag="v$VERSION-preview"
+          base="Adaptive-ERS-2026-$VERSION-preview"
+          cmp swofty.json package/swofty.json
           cd package
           test -s native/adaptive_ers.dll
-          jq -e '.id == "l0g4nn.adaptive-ers-2026" and .version == "0.13.0"' swofty.json
+          jq -e '.id == "l0g4nn.adaptive-ers-2026"' swofty.json
           zip -r "../$base.zip" swofty.json native
           cd ..
           unzip -t "$base.zip"
           cp "$base.zip" "$base.swoftyaddon"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v0.13.0 preview" --notes 'Offline single-player preview for Windows. Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher. Adds an independent AI race target (15% by default), surplus and battle tactics, and a final-lap push. The player Race target stays at 25%. Native Overtake and recovery remain game-controlled. Actual battery levels and pace require in-game validation.'
+            gh release create "$tag" "$base.zip" "$base.swoftyaddon" --target "$GITHUB_SHA" --prerelease --title "Adaptive ERS 2026 v$VERSION preview" --notes-file notes.md
+          elif [ "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" != "$GITHUB_SHA" ]; then
+            echo "Existing release belongs to another commit. Leaving it unchanged."
+            exit 0
           fi
           mkdir -p check
           gh release download "$tag" --pattern "$base.*" --dir check
           cmp "check/$base.zip" "check/$base.swoftyaddon"
-          if [ "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA" ]; then
-            cmp "$base.zip" "check/$base.zip"
-          fi
+          unzip -p "check/$base.zip" native/adaptive_ers.dll | cmp - package/native/adaptive_ers.dll
+          unzip -p "check/$base.zip" swofty.json | cmp - swofty.json
           sha256sum check/*
-          gh release view "$tag" --json assets --jq '.assets[].url'

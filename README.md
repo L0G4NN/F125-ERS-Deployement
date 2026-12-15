@@ -1,8 +1,16 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.8](docs/SPECIFICATION.md)** · 15 December 2026
+**[Download v0.13.1 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.13.1-preview/Adaptive-ERS-2026-0.13.1-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.13.1-preview/Adaptive-ERS-2026-0.13.1-preview.zip) · [Changelog](CHANGELOG.md)
 
-## 0.13.0 development preview
+Adaptive ERS manages battery use for the player and AI in F1 25 offline races, sprints and qualifying with 2026 cars. The game controls actual power delivery and recovery.
+
+## Install on Windows
+
+Drop the standalone `.swoftyaddon` or the equivalent ZIP onto the Swofty Launcher Addons page and enable **Adaptive ERS 2026** in your profile. Install only one package. Source archives omit the DLL.
+
+Use Swofty Launcher 1.10.86 or newer. CI builds against SDK 1.10.93. The minimum launcher version comes from the manifest. Gameplay compatibility across all intermediate builds remains unverified.
+
+If the strategy row appears but left/right does nothing, check the game build against [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html). Input is documented on the reference build and Steam 1.0.145. Include your game and launcher versions when reporting input problems.
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
@@ -20,6 +28,8 @@ The addon adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD
 | RACE | 25% | Budgets assist against charge, the planned reserve and any learned straight ahead. |
 | QUALIFY | 5% | Uses the minimum reserve as its finish target and makes more assist available on an accelerating straight from the first flying lap. |
 
+With an 80% upper target, Charge requests no eligible positive assist at 75%. At 85% it can spend the five percentage points above target. Setting the minimum reserve to 10% also changes the Qualify target to 10%.
+
 You can select Charge on a Bahrain out-lap and switch to Qualify before the final corner. The MFD selection takes effect at the next controller sample, nominally within 0.1 seconds. Each car tracks a target from its current charge to the finish reserve over the distance left. The target resets each lap and when you switch strategy. At high throttle, a surplus increases demand and a deficit reduces it. Qualify also boosts corner exit demand and spends remaining energy as the timing line approaches.
 
 ## AI race deployment
@@ -34,19 +44,25 @@ Leave **Include AI drivers** and **Apply ERS strategies** on for offline testing
 | FinalPush | The session reports this car is on its last lap | 5% |
 | Charge | At or below 5% until the car recovers to 15%, or 10% on the last lap | Recovery |
 
+The table assumes default settings. Push starts 30 percentage points above the AI Race target, or 20 points above when the car is consistently gaining charge. Once pushing, the threshold drops to 12 points above target to avoid rapid switching. Attack and Defend take priority over ordinary Push. These thresholds still need race validation.
+
 Push, Attack and Defend prioritise eligible straights. If the gap or race length is unavailable, the other decisions still work. Qualifying continues to use each AI driver's out-lap, flying lap or in-lap status. Native Overtake remains under game control.
 
 Look for `ai_intent` in the status and trace rows. It explains the tactical decision while `strategy` identifies the underlying planner. A status gap of -1 means no eligible nearby rival was identified on that side. The analysis tools export `prior_ai_intent` alongside the following power measurement. Compare matched stints at the same AI difficulty with similar fuel, tyre condition and weather. Check actual deployment, battery at the line, and speed at the end of the straight.
 
-## Spa feedback changes
+## Circuit learning and storage
 
 With **Learn observed lap energy** enabled, two independent passes can confirm a full-throttle section and its end, even across separate cars. A flashback removes superseded sections and laps for that car. Earlier observations survive. A successful save logs `saved geometry` at session end. Swofty stores these small `ers-road-*.dat` files in the addon folder. If storage is unavailable, the current map stays in memory. Only section votes and observed speeds are shared. Energy history and power response stay private to each car.
+
+The log distinguishes unavailable storage, missing or unreadable files, unsupported schema, invalid data and failed writes. Rejected geometry is relearned. The SDK can return the same error for missing and unreadable files.
+
+## Power response after Overtake
 
 After Overtake ends, the controller immediately considers the electrical power still being delivered. It starts with 1.5 seconds of protection (at least 2 seconds immediately after high-power Overtake), extending to 2.5 seconds if output persists after a verified zero setting. Native Overtake retains control while selected. The game can continue deploying or harvesting even when the gear setting changes. SOC targets are planning goals.
 
 For a Spa check, compare `run_s` (effective acceleration time), `lag_s` (reserve protection), `residual_s` (delivery after a zero setting) and `blocked_s` (recovery under a near-full setting). `shared_run` paces an acceleration zone. `response_cap` trims demand and `residual_cut` holds a zero request until charge recovers or the driver lifts. Keep the original trace for comparison and record any manual Overtake use.
 
-## What to look for in v0.12.0
+## Reading the learning diagnostics
 
 - Each car learns individual sections between two observed boundaries. `coverage_pct` shows the share of 128 sections with at least three passes by this car across modes. `ready_cells` is the count. A driver can reach full coverage even when pits or flashbacks interrupted every lap.
 - Geometry helps estimate acceleration time. The separate section power and net-energy predictions run in observation mode. `power_error_w` and `net_error_j` report the measured value minus the previous mean on completion of a section with at least three earlier matching passes. A positive net error means the car spent more battery than predicted. `section_finish_j` estimates the charge at the line only when every remaining section has enough observations for this native mode and control state. Unknown values appear as `nan`.
@@ -64,7 +80,7 @@ For a Spa check, compare `run_s` (effective acceleration time), `lag_s` (reserve
 
 ## What the addon changes
 
-The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. At 95% throttle or more on an eligible straight, the minimum gear setting ramps up from 180 to 198 km/h. It scales with available energy and the planner request. The controller uses the higher of this minimum and the scaled native setting. It can now assist partial requests, including above 330 km/h. Charge skips assist and uses only its upper target. Negative gear settings require a sustained harvesting event in that same gear and native mode before assist can raise them. The layer stays eligible while accelerating even if harvesting stops, and releases when the assist conditions end.
+The controller uses Swofty's reversible current-gear layers. Reductions scale a positive Medium or Hotlap setting in 5% steps. At 95% throttle or more on an eligible straight, the speed factor for the minimum deployment fraction rises from zero at 180 km/h to full at 198 km/h. It stays at full above that speed. It scales with available energy and the planner request. The controller uses the higher of this minimum and the scaled native setting. It can now assist partial requests, including above 330 km/h. Charge skips assist and uses only its upper target. Negative gear settings require a sustained harvesting event in that same gear and native mode before assist can raise them. The layer stays eligible while accelerating even if harvesting stops, and releases when the assist conditions end.
 
 The setting is a fraction before the game's track factor. A zero track factor can still prevent deployment. The controller does not call the experimental AI mode selector or simulate button presses. The game supplies the braking recovery, electrical power limits and per-lap allowances. Native Overtake (raw mode 2), None and unrecognised modes receive no layer.
 
@@ -78,11 +94,11 @@ In `swofty/loader.log`, per-car records include the strategy, finish target, req
 
 1. In an offline session, enable **Record controller-rate ERS trace**. Leave **Trace vehicle ID** at **-1** for your car. For an opponent, enable **Include AI drivers** and select the vehicle's `car` ID from the normal status log. An ID identifies a vehicle slot within that session.
 2. For a stock run, turn off **Apply ERS strategies** before starting the capture. For the comparison, repeat with it on, matching circuit, setup, fuel, tyres, weather, AI difficulty and native ERS mode. On Bahrain, compare the same lap distance from the final corner to Turn 1. Record when you press Boost separately.
-3. Filter `swofty/loader.log` for `[adaptive-ers-trace]`. Each accepted poll for the selected car writes one row, nominally 10 Hz. Capture stops at 144,000 rows (four hours at 10 Hz). For another capture, leave the toggle off for at least one controller poll with observation enabled, then turn it on again.
+3. Filter `swofty/loader.log` for `[adaptive-ers-trace]`. Each accepted poll for the selected car writes one row, nominally 10 Hz. Capture stops at 144,000 rows (four hours at 10 Hz). For another capture, leave the toggle off for at least one controller poll with observation enabled, wait for `ready to re-arm` after a recorded run, then turn it on again. Check for `trace started` on the first accepted sample.
 
 Align runs by lap and `dist_m`. The snapshot records actual deployment and recovery **before** the controller processes that sample. `prior_scale` is the addon's last known scale for the slot on entry to the decision. `requested_scale` is the planner's estimate, including in stock runs. `layer` and `applied_scale` describe the result for subsequent physics updates. A `cleanup_pending` scale or unavailable request is reported as NaN. `budget`, `corner_adjusted` and `reserve_limited` explain how the planner chose the request. Check `prior_floor` and `applied_floor` alongside the scale. A scale of 1 can accompany a raised gear setting. A floor of zero means no confirmed minimum. Check the layer status for failed or pending writes. Paused, stale or rejected snapshots produce gaps. Use `seq`, monotonic wall time `t_s`, session generation and participant ID to spot discontinuities.
 
-To investigate the Silverstone power plateau, check `target_soc_pct`, `planner_w`, `base_cell` and `applied_cell`. The last two fields are available on verified active layers. The comparison CSV aligns the previous sample's cell times maximum power with the next measured deployment. A low delivered fraction can reflect track factors, game limits or timing. The SDK exposes no separate instantaneous track factor. Use the optional field probe to check the car's deployment allowance.
+To investigate the Silverstone power plateau, check `target_soc_pct`, `planner_w`, `base_cell` and `applied_cell`. The last two fields are available on verified active layers. The comparison CSV calculates nominal power as `applied_cell × max_w` from the previous sample and pairs it with the next measured deployment. A fraction of 0.8 at 350 kW gives 280 kW nominal. A low delivered fraction can reflect track factors, game limits or timing. The SDK exposes no separate instantaneous track factor. Use the optional field probe to check the car's deployment allowance.
 
 ### Inspect one capture
 
@@ -102,17 +118,13 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.13.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 and later compatible traces and compares each eligible active sample to the nearest eligible stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. For a straight crossing the timing line, run the example again with laps 5 and 6 to cover the second part. A zero-match error reports how many intervals passed each filter.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
-## Install and build
+## Build and test
 
-Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
-
-The download links below are for the previous v0.12.0 release. For the AI changes, use the Windows artifact from a successful v0.13.0 development build or build from source.
-
-Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.12.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.12.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
+See the [specification and roadmap](docs/SPECIFICATION.md) for acceptance criteria and the difference between simulated and in-game evidence.
 
 Use CMake and a C++20 compiler to run the portable tests. CMake includes the log comparison tests when it finds Python 3.9 or newer. Providing `SWOFTY_SDK_INCLUDE` also builds the gear-layer tests. On Windows use ClangCL with the SDK to build the DLL and the registered addon callback tests.
 
@@ -122,6 +134,6 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The old shadow simulation and reduction slider have been removed. The portable kinetic-energy and authority models remain available in the regression suite. [Swofty car physics](https://launcher.swofty.net/std/systems/car-physics.html)
+The portable kinetic-energy and authority models remain available in the regression suite. [Swofty car physics](https://launcher.swofty.net/std/systems/car-physics.html)
 
 Check `[adaptive-ers-recovery]` for a full second of continuous high-throttle recovery with a positive gear floor on the preceding poll. This event does not establish that the floor was active for the whole second.

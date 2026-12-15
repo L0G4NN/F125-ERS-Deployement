@@ -34,6 +34,27 @@ class TraceTests(unittest.TestCase):
         self.path.write_text("other message\n" + text, encoding="utf-8")
         return read_lap(self.path, 4, control)
 
+    def test_nearest_eligible(self):
+        active = self.load(trace(1))
+        active[-1]["dist_m"] = 115
+        for key, value in (("gear", 6), ("raw_mode", 3), ("brake", .5), ("epoch", 2)):
+            with self.subTest(key=key):
+                stock = self.load(trace(0), 0)
+                stock[-1][key] = value
+                result = compare(stock, active)
+                self.assertEqual([(r["dist_m"], r["stock_dist_m"]) for r in result],
+                                 [(109, 108), (115, 108)])
+
+    def test_distance_boundary_and_tie(self):
+        stock = self.load(trace(0), 0)
+        active = self.load(trace(1))[:2]
+        for at, expected in ((98, 108), (112, 108), (113, 116), (126, 116)):
+            active[-1]["dist_m"] = at
+            self.assertEqual(compare(stock, active)[0]["stock_dist_m"], expected)
+        active[-1]["dist_m"] = 126.01
+        with self.assertRaisesRegex(ValueError, "within 10 m: 0"):
+            compare(stock, active)
+
     def test_prior_command(self):
         pairs = compare(self.load(trace(0), 0), self.load(trace(1)))
         self.assertEqual(len(pairs), 2)
