@@ -73,7 +73,8 @@ jobs:
           set -euo pipefail
           tag="v$VERSION-preview"
           base="Adaptive-ERS-2026-$VERSION-preview"
-          cmp swofty.json package/swofty.json
+          jq -e -s 'length == 2 and .[0] == .[1]' swofty.json package/swofty.json
+          cp package/swofty.json swofty.json
           cd package
           test -s native/adaptive_ers.dll
           jq -e '.id == "l0g4nn.adaptive-ers-2026"' swofty.json
