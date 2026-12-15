@@ -1,4 +1,4 @@
-"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.12.0 loader logs."""
+"""Compare full-throttle samples from two Adaptive ERS 0.7.1 through 0.13.0 loader logs."""
 import argparse
 import csv
 import math
@@ -25,7 +25,7 @@ def read_lap(path, lap, control):
             fields["track"] = track.strip()
             try:
                 if not fields["track"]:
-                    raise ValueError("missing track (use complete 0.7.1 through 0.12.0 trace lines)")
+                    raise ValueError("missing track (use complete 0.7.1 through 0.13.0 trace lines)")
                 if fields["control"] != str(control):
                     raise ValueError("unexpected Apply ERS strategies setting")
                 for key in NUMBERS:
@@ -123,6 +123,7 @@ def compare(stock, active):
             stock_deploy_kw=reference["deploy_w"] / 1000, active_deploy_kw=current["deploy_w"] / 1000,
             stock_harvest_k_kw=reference["harvest_k_w"] / 1000, active_harvest_k_kw=current["harvest_k_w"] / 1000,
             prior_scale=current["prior_scale"], prior_floor=current.get("prior_floor", 0), prior_budget=previous["budget"], strategy=previous["strategy"],
+            prior_ai_intent=previous.get("ai_intent"),
             **power_fields(previous, current)))
     if not pairs:
         raise ValueError("no matching full-throttle samples within 10 m in the same gear and native mode")

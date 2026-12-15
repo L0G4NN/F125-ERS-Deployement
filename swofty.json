@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -111,11 +111,22 @@
     {
       "id": "finish_soc_percent",
       "type": "slider",
-      "label": "Race finish SOC target (%)",
+      "label": "Player race finish SOC target (%)",
       "min": 0,
       "max": 100,
       "step": 5,
       "default": 25,
+      "binds": "native"
+    },
+    {
+      "id": "ai_finish_soc_percent",
+      "type": "slider",
+      "label": "AI race finish SOC target (%)",
+      "description": "Each AI can spend part of this reserve in battles or with surplus energy, and aim for the minimum on the final lap.",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 15,
       "binds": "native"
     },
     {

@@ -38,6 +38,9 @@ uint8_t player_pit = 0;
 uint8_t session_type = 15, safety_car = 0, red_flag = 0, yellow_sectors = 0;
 std::optional<uint8_t> ai_phase;
 float ai_store = 2e6f;
+int ai_position=0, pair_gap=-1, ai_native=3;
+unsigned total_laps=0;
+float ai_offset=0;
 bool trace_enabled = false;
 int trace_vehicle = -1;
 unsigned trace_rows = 0;
@@ -128,6 +131,10 @@ int read_session(SwoftyLiveSession* out) {
     std::memcpy(out->track_name,"test",5);
     out->hud_hidden_by = hidden_by;
     out->type = session_type;
+    if(total_laps){
+        out->have |= SWOFTY_LIVE_SHAVE_TOTAL_LAPS;
+        out->total_laps=total_laps;
+    }
     out->hud_visible = 1;
     out->safety_car = safety_car;
     out->red_flag = red_flag;
@@ -157,7 +164,15 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->lap = lap_number;
     out->lap_m = (track_length_m/100.f)*percent;
     out->ers_store = player ? player_store.value_or(3000000.f-100000.f*lap_number-1000.f*percent) : ai_store;
-    out->ers_mode = player ? raw_mode : 3;
+    out->ers_mode = player ? raw_mode : ai_native;
+    if(ai_position){
+        out->position=player ? 3-ai_position : ai_position;
+        if(!player)out->lap_m+=ai_offset;
+        if(out->position==2 && pair_gap>=0){
+            out->gap_ahead_ms=pair_gap;
+            out->have |= SWOFTY_LIVE_HAVE_GAP_AHEAD;
+        }
+    }
     out->ers_deploy = player ? player_deploy : ai_deploy;
     out->ers_deployed_lap = 123456;
     out->ers_harvested_lap = 654321;
@@ -242,7 +257,7 @@ void test_assist(){
     advance(2);
     assert(player_cells.mode[1]==1.f && ai_cells.mode[3]==1.f);
     // Only the AI car is still discharging close to its Race reserve.
-    ai_store=1350000;
+    ai_store=760000; // 19%, within the decay allowance of the 15% race target.
     ai_deploy=300000;
     advance(1);
     assert(ai_cells.mode[3]==0 && player_cells.mode[1]==1.f);
@@ -431,9 +446,12 @@ void test_ai_race_controls() {
     assert(player_race > 0 && player_race < player_stock);
     assert(ai_cells.mode[3] == 0 && tokens.size() == 2);
 
-    ai_store = 800000;
+    ai_store = 560000; // 14%, still charging.
     advance(1);
     assert(ai_cells.mode[3] == 0 && player_cells.mode[1] == player_race);
+    ai_store = 800000;
+    advance(1);
+    assert(ai_cells.mode[3]>0 && player_cells.mode[1]==player_race);
     ai_store = 1.4e6f;
     advance(1);
     const auto ai_race = ai_cells.mode[3];
@@ -443,6 +461,68 @@ void test_ai_race_controls() {
     assert(ai_cells.mode[3] == ai_race && player_cells.mode[1] == 0);
     fire(SWOFTY_EVENT_SESSION_END);
     assert(ai_cells.mode[3] == ai_stock && player_cells.mode[1] == player_stock && tokens.empty());
+}
+
+void test_ai_tactics(){
+    session_type=15;
+    strategy_enabled=include_ai=ai_present=trace_enabled=assist=true;
+    trace_vehicle=ai_id;
+    learning=false;
+    ai_native=1;
+    speed_mps=75;
+    ai_store=1.2e6f;
+    lap_number=3;
+    percent=70;
+    mfd_index=1;
+    raw_mode=1;
+    player_store=1.2e6f;
+    fire(SWOFTY_EVENT_SESSION_START);
+    const auto expect=[](const char* intent){
+        advance(1);
+        assert(last_trace.find(std::string("ai_intent=")+intent+" ")!=std::string::npos);
+    };
+    expect("Race");
+    const auto cruising=ai_cells.mode[1],human=player_cells.mode[1];
+    assert(cruising>human && last_trace.find("finish_pct=15.0 ")!=std::string::npos);
+    ai_position=2;
+    ai_offset=-30;
+    ++percent;
+    pair_gap=700;
+    expect("Attack");
+    assert(ai_cells.mode[1]>cruising && player_cells.mode[1]==human);
+    assert(last_trace.find("finish_pct=10.0 ")!=std::string::npos);
+    ai_native=2;
+    expect("Attack");
+    assert(ai_cells.mode[1]==.5f && ai_cells.mode[2]==1.f);
+    ai_native=1;
+    ai_position=1;
+    ai_offset=30;
+    expect("Defend");
+    assert(ai_cells.mode[1]>cruising);
+    pair_gap=-1;
+    expect("Race");
+    pair_gap=600;
+    player_pit=2;
+    expect("Race");
+    player_pit=0;
+    total_laps=5;
+    expect("Defend");
+    ai_offset=210; // A stale short gap with a large physical separation.
+    expect("Race");
+    total_laps=4;
+    expect("FinalPush");
+    assert(last_trace.find("finish_pct=5.0 ")!=std::string::npos);
+    ai_store=160000;
+    expect("Charge");
+    assert(ai_cells.mode[1]==0);
+    fire(SWOFTY_EVENT_SESSION_END);
+    assert(tokens.empty());
+    ai_position=0;total_laps=0;ai_offset=0;
+    pair_gap=trace_vehicle=-1;
+    trace_enabled=false;
+    ai_native=3;
+    ai_store=2e6f;
+    speed_mps=40;
 }
 
 void test_qualifying_controls() {
@@ -859,6 +939,7 @@ int main() {
     test_eligibility();
     test_signed_power_and_line();
     test_trace();
+    test_ai_tactics();
     test_grid(22,70);
     test_grid(SWOFTY_LIVE_MAX_CARS,6);
 

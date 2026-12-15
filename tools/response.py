@@ -51,6 +51,7 @@ def intervals(lines):
                     zero_since = None
                 yield dict(row=cur["row"], lap=cur["lap"], car=cur["car"], ai=cur["ai"],
                            track=cur["track"], gen=cur["gen"], session=cur["session"],
+                           prior_ai_intent=prev.get("ai_intent"),
                            strategy=cur["strategy"], native_mode=cur["raw_mode"], gear=cur["gear"],
                            control=cur["control"], assist=cur.get("assist"), dist_m=cur["dist_m"],
                            kmh=cur["speed_mps"]*3.6, soc_pct=cur["soc_pct"],

@@ -16,6 +16,7 @@ endfunction()
 
 add_ers_test(controller_tests tests/test.cpp)
 add_ers_test(adaptive_tests tests/test_adaptive.cpp)
+add_ers_test(ai_race_tests tests/test_ai_race.cpp)
 add_ers_test(section_tests tests/test_sections.cpp)
 add_ers_test(straight_assist_tests tests/test_assist.cpp)
 add_ers_test(learning_tests tests/test_learning.cpp)

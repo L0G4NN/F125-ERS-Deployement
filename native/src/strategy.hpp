@@ -1,5 +1,6 @@
 #pragma once
 #include "straight_plan.hpp"
+#include <numeric>
 
 namespace ers {
 enum class StrategyMode { charge, race, qualify };
@@ -40,10 +41,41 @@ inline std::optional<SocSetpoints> strategy_setpoints(StrategyMode mode, SocSetp
     return base;
 }
 
-struct AiStrategyState { bool charging{}; };
+enum class AiIntent { none, charge, race, push, attack, defend, final_push };
+
+inline const char* name(AiIntent intent) {
+    switch(intent) {
+        case AiIntent::charge: return "Charge";
+        case AiIntent::race: return "Race";
+        case AiIntent::push: return "Push";
+        case AiIntent::attack: return "Attack";
+        case AiIntent::defend: return "Defend";
+        case AiIntent::final_push: return "FinalPush";
+        default: return "none";
+    }
+}
+
+struct AiRaceContext {
+    int ahead_ms{-1}, behind_ms{-1};
+    bool final_lap{};
+    double recent_gain{}; // Mean SOC change per complete lap. Zero if unavailable.
+};
+
+struct AiStrategyState {
+    AiIntent intent{};
+    bool pressing() const {
+        return intent==AiIntent::push || intent==AiIntent::attack || intent==AiIntent::defend;
+    }
+    SocSetpoints targets(SocSetpoints base) const {
+        if(pressing())base.finish=std::midpoint(base.minimum,
+            std::clamp(base.finish,base.minimum,base.maximum));
+        return base;
+    }
+};
 
 inline std::optional<StrategyMode> ai_strategy(AiStrategyState& state, StrategySession session,
-                                              QualifyingPhase phase, double soc, SocSetpoints base) {
+                                              QualifyingPhase phase, double soc, SocSetpoints base,
+                                              AiRaceContext context={}) {
     const auto race=strategy_setpoints(StrategyMode::race,base);
     if(!race || !(0 <= soc && soc <= 1)) {
         state={};
@@ -63,11 +95,33 @@ inline std::optional<StrategyMode> ai_strategy(AiStrategyState& state, StrategyS
         state={};
         return {};
     }
-    const double resume=race->finish>race->minimum ? race->finish :
-        race->minimum+(race->maximum-race->minimum)/2;
-    if(state.charging)state.charging=soc<resume;
-    else state.charging=soc<=race->minimum;
-    return state.charging ? StrategyMode::charge : StrategyMode::race;
+    const auto [low,high,goal]=*race;
+    // Leave a small recovery band even when the finish target equals the minimum.
+    const double resume=std::min(high,context.final_lap || goal==low ? low+.05 : goal);
+    if(soc<=low || (state.intent==AiIntent::charge && soc<resume)){
+        state.intent=AiIntent::charge;
+        return StrategyMode::charge;
+    }
+    if(context.final_lap){
+        state.intent=AiIntent::final_push;
+        return StrategyMode::qualify;
+    }
+
+    // Spend the extra margin only while the car can afford it. Separate entry
+    // and exit thresholds avoid resetting the trajectory at each noisy sample.
+    const double surplus=soc-goal+1e-9; // Include exact percentage thresholds after subtraction.
+    const bool battle=state.intent==AiIntent::attack || state.intent==AiIntent::defend;
+    const auto close=[&](int ms){return ms>0 && ms<=(battle ? 1300 : 1000);};
+    const bool attack=close(context.ahead_ms), defend=close(context.behind_ms);
+    if(surplus>=(battle ? .03 : .10) && (attack || defend)){
+        state.intent=defend && (!attack || context.behind_ms<context.ahead_ms)
+            ? AiIntent::defend : AiIntent::attack;
+    }else{
+        const double enter=context.recent_gain>=.02 ? .20 : .30;
+        const double threshold=state.intent==AiIntent::push ? .12 : enter;
+        state.intent=surplus>=threshold ? AiIntent::push : AiIntent::race;
+    }
+    return StrategyMode::race;
 }
 
 // Anchor on the first usable sample, including a mid-lap strategy change.
@@ -97,6 +151,7 @@ struct StrategyInput {
     double native_deploy_w{}, native_max_deploy_w{}, throttle{}, brake{}, step_s{};
     bool on_straight{};
     std::optional<double> trajectory{};
+    bool press_straight{};
 };
 
 struct StrategyPlan {
@@ -166,6 +221,9 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
             const double drain=available/(std::max(in.step_s,remaining_s)*in.native_max_deploy_w);
             demand=std::max(demand*(accelerating_straight ? 1. : 1.15),drain);
         }
+        // Keep battle demand inside the normal trajectory, straight and response caps.
+        if(in.press_straight && accelerating_straight && in.mode==StrategyMode::race)
+            demand=std::min(1.,demand*1.20);
         double request=paced_request(demand,plan.soc-plan.trajectory);
         if(plan.straight){
             // Recalculate from current store every poll. No future harvest funds a lift.

@@ -43,6 +43,12 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(first["prior_scale"], 0.3)
         self.assertEqual(first["prior_budget"], "geometry_floor")
 
+    def test_ai_intent_tracks_prior_command(self):
+        data = trace(1).replace(" track=", " ai_intent=Attack track=", 1)
+        for rows in (list(intervals(data.splitlines())), compare(self.load(trace(0), 0), self.load(data))):
+            self.assertEqual(rows[0]["prior_ai_intent"], "Attack")
+            self.assertIsNone(rows[1]["prior_ai_intent"])
+
     def test_power_alignment(self):
         stock = self.load(trace(0), 0)
         self.assertIsNone(compare(stock, self.load(trace(1)))[0]["delivered_fraction"])

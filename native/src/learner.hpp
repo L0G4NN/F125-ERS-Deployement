@@ -89,6 +89,18 @@ class Learner {
 public:
     std::array<EnergyStats,4> modes{}, stock_modes{}, road_modes{};
     std::array<PriorityProfile,4> priorities{};
+    // A tactical signal only. Use the existing rewindable journal, never add
+    // a second recovery credit to the planner or train a stock mode on it.
+    double recent_gain(int current_lap) const {
+        if(!reference_capacity || completed.size()<2)return 0.;
+        double gain=0.;
+        for(int i=1;i<=2;++i){
+            const auto& lap=completed[completed.size()-i].lap;
+            if(!lap.controlled || lap.lap!=current_lap-i)return 0.;
+            for(double spent:lap.net_j)gain-=spent;
+        }
+        return gain/(2. * reference_capacity.value());
+    }
     void interrupt(){previous.reset();next=0;}
     void reset(){
         interrupt();

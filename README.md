@@ -1,8 +1,8 @@
 # Adaptive ERS 2026
 
-**[Development specification, revision 2.7](docs/SPECIFICATION.md)** · 13 December 2026
+**[Development specification, revision 2.8](docs/SPECIFICATION.md)** · 15 December 2026
 
-## 0.12.0 development preview
+## 0.13.0 development preview
 
 **Use offline single-player only.** Apply ERS strategies and Include AI drivers are enabled by default. Turn off Apply ERS strategies to collect stock laps first. This preview has automated tests and still needs matched runs in game.
 
@@ -22,7 +22,21 @@ The addon adds **ERS STRATEGY** below the game's ERS row on the Car Settings MFD
 
 You can select Charge on a Bahrain out-lap and switch to Qualify before the final corner. The MFD selection takes effect at the next controller sample, nominally within 0.1 seconds. Each car tracks a target from its current charge to the finish reserve over the distance left. The target resets each lap and when you switch strategy. At high throttle, a surplus increases demand and a deficit reduces it. Qualify also boosts corner exit demand and spends remaining energy as the timing line approaches.
 
-**AI opponents** select independently. In a race each car chooses Charge at or below its minimum and returns to Race when it reaches its race finish target. In qualifying the reported driver status selects Charge for an out-lap or in-lap and Qualify for a flying lap. Missing qualifying phase or AI takeover of the player's car leaves deployment to the game.
+## AI race deployment
+
+Leave **Include AI drivers** and **Apply ERS strategies** on for offline testing. The new **AI race finish SOC target** defaults to 15%. The existing player Race slider keeps your previous value. Both use the same minimum and maximum settings.
+
+| AI decision | When it applies | Default planning target |
+| --- | --- | --- |
+| Race | Normal running | 15% |
+| Push | At least 45% charge, or 35% when the last two complete controlled laps averaged a gain of at least two percentage points per lap | 10% |
+| Attack / Defend | A valid gap of one second or less to a nearby rival ahead / behind and at least 25% charge | 10% |
+| FinalPush | The session reports this car is on its last lap | 5% |
+| Charge | At or below 5% until the car recovers to 15%, or 10% on the last lap | Recovery |
+
+Push, Attack and Defend prioritise eligible straights. If the gap or race length is unavailable, the other decisions still work. Qualifying continues to use each AI driver's out-lap, flying lap or in-lap status. Native Overtake remains under game control.
+
+Look for `ai_intent` in the status and trace rows. It explains the tactical decision while `strategy` identifies the underlying planner. A status gap of -1 means no eligible nearby rival was identified on that side. The analysis tools export `prior_ai_intent` alongside the following power measurement. Compare matched stints at the same AI difficulty with similar fuel, tyre condition and weather. Check actual deployment, battery at the line, and speed at the end of the straight.
 
 ## Spa feedback changes
 
@@ -88,13 +102,15 @@ Save one capture per file. Use the same circuit, driver, car slot, session type 
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv
 ```
 
-Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.12.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
+Omit `--active-lap` for the same lap number. Omit `--csv` for a console summary only. The CSV path must be new. The tool reads 0.7.1 through 0.13.0 traces and compares each eligible active sample to the nearest stock sample within 10 m, matching forward gear and native Medium or Hotlap. It requires two consecutive samples with at least 90% throttle, at most 2% brake and a gap of at most 0.25 s. It skips shifts and mode changes, and rejects mixed sessions, rewinds and unconfirmed layer states. Compare each side of the start/finish line using its own lap number.
 
 The speed difference is active minus stock. `prior_scale` and `prior_budget` refer to the preceding decision. `geometry_floor` means that present charge gave the straight a larger share than the stock forecast. The trace adds the control gate, budget in joules, horizon in seconds and the game's cumulative energy counters where available. A negative power reading releases the adjustment. The summary cannot establish causation or lap-time parity. Check fuel, traffic, tyres, Boost and corner exit speed.
 
 ## Install and build
 
 Use Swofty Launcher **1.10.86 or newer**. The build pins the **1.10.93** SDK. Swofty documents working MFD left/right input on its reference build and Steam 1.0.145. Other builds may display a row without accepting input. [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html)
+
+The download links below are for the previous v0.12.0 release. For the AI changes, use the Windows artifact from a successful v0.13.0 development build or build from source.
 
 Download [the standalone .swoftyaddon](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.swoftyaddon) or [Adaptive-ERS-2026-0.12.0-preview.zip](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.12.0-preview/Adaptive-ERS-2026-0.12.0-preview.zip) from the [preview release](https://github.com/L0G4NN/F125-ERS-Deployement/releases/tag/v0.12.0-preview). Drop either file onto the launcher's Addons page and enable **Adaptive ERS 2026** in your profile. The GitHub source archives omit the compiled Windows DLL.
 

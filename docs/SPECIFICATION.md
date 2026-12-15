@@ -2,16 +2,20 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.7 |
-| Updated | 13 December 2026 |
+| Revision | 2.8 |
+| Updated | 15 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.12.0 preview |
-| Main baseline | v0.11.0 preview |
+| Development preview | v0.13.0 preview |
+| Main baseline | v0.12.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.13.0 AI race and sprint deployment
+
+The AI rules in section 4 supersede the earlier race target for non-player drivers. Native ERS selection, actual recovery, player strategy and the response caps remain unchanged. Compare the AI log fields `ai_intent`, `ahead_ms`, `behind_ms` and `recent_gain_pct` against actual battery change and delivered power. The gap fields cover validated nearby pairs only. Missing gaps read -1 and an unavailable two-lap trend contributes zero.
 
 ### 0.12.0 measured response and circuit learning
 
@@ -115,7 +119,15 @@ The game owns physical battery state, MGU-K delivery/recovery, power and per-lap
 IMPLEMENTED: a separate addon row **ERS STRATEGY** in the existing Car Settings MFD, values CHARGE (0), RACE (1, default), QUALIFY (2). Normal MFD left/right selection. It is not a rename/replacement of the game's native ERS row. Applies on the next controller poll (nominally 0.1 s, not guaranteed latency); changes only the player car. Missing/invalid row, unavailable player identity, or AI takeover of the player car relinquishes deployment to the game. Native Overtake/raw 2 and None/raw 0 are untouched; independent 2026 Boost status is not exposed/proven.
 
 ### AI
-IMPLEMENTED: each non-player AI vehicle owns its own state. In race/sprint, enter Charge at SOC <= minimum; remain charging until race finish target is reached, then return to Race. If finish equals minimum, use midpoint of min/max band as the resume threshold. In qualifying, driver status out-lap (3) or in-lap (2) selects Charge; flying lap (1) selects Qualify; missing/unknown phase leaves native. No dependence on player MFD. Include AI controls opponents independently. There is no proven attack/defend-aware AI override beyond preserving raw Overtake and unsupported modes; traffic, boost, AI baked tables and lap-time parity require actual validation.
+Each opponent uses its own state. In qualifying, driver status selects Charge on out-laps and in-laps, Qualify on flying laps and native control when the phase is unavailable. In races and sprints the following rules apply in order.
+
+1. Clamp the AI race target to the configured SOC band. At or below the minimum, charge until reaching the AI target. When that target equals the minimum or the car is on the final lap, resume five percentage points above the minimum, capped at the maximum.
+2. When the total lap count is known and the zero-based car lap equals that count minus one, use the Qualify planner down to the minimum reserve.
+3. For Attack or Defend require adjacent classified cars on track, a positive trailing gap up to 1000 ms, at most 160 m separation in race distance and at least ten SOC points above the AI target. Hold through 1300 ms and three points above target. Prefer the closer rival. Reject ambiguous positions, cars in the pits and invalid progress. A position identifies a neighbouring competitor only. All layers use vehicle IDs.
+4. Push with 30 points above the AI target, reduced to 20 when the two most recent consecutive complete controlled laps averaged at least two points of battery gain per lap. Stop below 12 points above target. Reuse the per-car rewindable lap journal. This trend changes the entry threshold only.
+5. Otherwise use Race. Push, Attack and Defend use the Race planner with a target halfway between the minimum and AI race target. Increase straight demand by 20% before trajectory and response limits. Release the gear layer during native Overtake. No AI action depends on the player's MFD.
+
+The table below gives player defaults.
 
 | Strategy | Default finish SOC | Intent |
 |---|---:|---|
@@ -138,7 +150,8 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 | probe_ers_fields | false | Read-only capability diagnostics |
 | reserve_percent | 5 | Minimum planned SOC (0–50, step 5) |
 | max_soc_percent | 80 | Maximum planned SOC (55–100, step 5) |
-| finish_soc_percent | 25 | Race finish target (0–100, step 5), clamped to band |
+| finish_soc_percent | 25 | Player Race finish target (0–100, step 5), clamped to band |
+| ai_finish_soc_percent | 15 | AI Race finish target (0–100, step 5), clamped to band |
 
 Required: explain that apply_strategy and include_ai are currently **on by default**; stock testing must explicitly disable apply_strategy and other ERS modifiers. The planner setpoints are not hardware cutoffs or regulatory limits. Upper target does not disable native recovery. A future safer preview default (opt-in active control) is recommended pending user approval and real-game evidence, not implemented by this documentation change.
 
