@@ -1,5 +1,15 @@
 # Adaptive ERS 2026 release history
 
+## 0.14.0
+
+Windows · Offline single-player · Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher.
+
+- Added optional trace diagnostics for neutral running, reserve holds, residual power and sustained non-delivery with or without recovery. Measured flow and previous command response appear separately.
+- Logged MFD selection changes and added controller timing, power before feedback and remaining allowance status to trace rows.
+- Added a Python summary tool for observed lap and straight segments, including SOC at deployment cut and braking, energy totals, neutral distance and possible superclipping. Response and comparison CSVs now expose command attribution.
+- Added a reproducible full-grid benchmark and SDK capability review. Actual Monza behaviour and manual Boost still require matched gameplay and telemetry.
+- Deployment, AI strategy, harvesting, the SDK pin and default settings remain unchanged. Enable **Record controller-rate ERS trace** for detailed analysis.
+
 ## 0.13.1
 
 Windows · Offline single-player · Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher.

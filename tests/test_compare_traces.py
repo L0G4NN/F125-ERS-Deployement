@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from compare_traces import compare, read_lap
+from compare_traces import compare, neutral_under_request, read_lap
 from response import intervals
 
 
@@ -79,6 +79,53 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(first["prior_nominal_kw"], 350)
         self.assertAlmostEqual(first["delivered_fraction"], .404)
         self.assertIsNone(second["prior_applied_cell"])
+
+    def test_measured_diagnostics_and_prior_plan(self):
+        stock = self.load(trace(0).replace(" track=", " flow=DEPLOYING track="), 0)
+        data = trace(1).replace("deploy_w=100000", "deploy_w=0").splitlines()
+        fields = [
+            "flow=DEPLOYING outcome=DELIVERING prior_nominal_w=150000 pre_feedback_w=300000 hold=0",
+            "flow=NEUTRAL outcome=BLOCKED_DEPLOYMENT limit=NONE prior_nominal_w=210000 "
+            "pre_feedback_w=5000 hold=1 mfd_index=1 no_delivery_s=0.6 step_s=0.091",
+            "flow=NEUTRAL outcome=RESERVE_HOLD limit=HARVEST prior_nominal_w=0 no_delivery_s=0",
+        ]
+        data = "\n".join(line.replace(" track=", f" {extras} track=")
+                         for line, extras in zip(data, fields))
+        pairs = compare(stock, self.load(data))
+        self.assertEqual(pairs[0]["stock_flow"], "DEPLOYING")
+        for first, second in (pairs, list(intervals(data.splitlines()))):
+            self.assertEqual(first["flow"], "NEUTRAL")
+            self.assertEqual(first["outcome"], "BLOCKED_DEPLOYMENT")
+            self.assertEqual(first["limit"], "NONE")
+            self.assertEqual(first["no_delivery_s"], .6)
+            self.assertEqual(first["step_s"], .091)
+            self.assertEqual(first["mfd_index"], 1)
+            self.assertEqual(first["prior_nominal_w"], 210000)
+            self.assertEqual(first["prior_nominal_kw"], 210)
+            self.assertEqual(first["delivered_fraction"], 0)
+            self.assertEqual(first["pre_feedback_w"], 5000)
+            self.assertEqual(first["prior_pre_feedback_w"], 300000)
+            self.assertEqual(first["hold"], 1)
+            self.assertEqual(first["prior_hold"], 0)
+            self.assertEqual(second["prior_hold"], 1)
+            self.assertEqual(second["outcome"], "RESERVE_HOLD")
+            self.assertIsNone(second["delivered_fraction"])
+
+    def test_explicit_unknown_and_legacy_command(self):
+        data = trace(1).replace(" track=", " max_w=350000 applied_cell=1 track=")
+        samples = list(intervals(data.splitlines()))
+        self.assertIsNone(samples[0]["outcome"])
+        self.assertEqual(samples[0]["prior_nominal_kw"], 350)
+        data = data.replace(" track=", " prior_nominal_w=nan track=")
+        for first in (next(intervals(data.splitlines())), compare(self.load(trace(0), 0), self.load(data))[0]):
+            self.assertIsNone(first["prior_nominal_w"])
+            self.assertIsNone(first["prior_nominal_kw"])
+            self.assertIsNone(first["delivered_fraction"])
+
+    def test_neutral_under_request(self):
+        self.assertTrue(neutral_under_request(10, .999, 0))
+        for args in [(0, 0, 0), (None, 0, 0), (350, 1, 0), (350, 0, 1), (350, -1, 0)]:
+            self.assertFalse(neutral_under_request(*args))
 
     def test_residual_and_epoch(self):
         data = trace(1).replace(" track=", " epoch=4 max_w=350000 applied_cell=0 track=")

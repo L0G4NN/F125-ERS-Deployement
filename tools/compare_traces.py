@@ -89,14 +89,33 @@ def power_fields(previous, current):
     maximum = value(previous, "max_w")
     planner = value(previous, "planner_w")
     cell = value(previous, "applied_cell")
-    nominal = maximum * cell if maximum and cell is not None and cell >= 0 else None
+    # The v0.14 tracker already aligned the nominal command to this sample.
+    # Preserve an explicit unknown across interruptions, even if an old cell
+    # is readable. Only reconstruct the command for legacy trace formats.
+    if "prior_nominal_w" in current:
+        nominal = value(current, "prior_nominal_w")
+    else:
+        nominal = maximum * cell if maximum and cell is not None and cell >= 0 else None
     return dict(prior_base_cell=value(previous, "base_cell"), prior_applied_cell=cell,
                 prior_target_soc_pct=value(previous, "target_soc_pct"),
+                prior_pre_feedback_w=value(previous, "pre_feedback_w"),
+                prior_hold=value(previous, "hold"),
                 prior_planner_kw=None if planner is None else planner / 1000,
                 prior_nominal_kw=None if nominal is None else nominal / 1000,
+                prior_nominal_w=nominal,
                 residual_kw=current["deploy_w"]/1000 if nominal == 0 else None,
                 slew_kw_s=(current["deploy_w"]-previous["deploy_w"])/(1000*(current["t_s"]-previous["t_s"])),
-                delivered_fraction=None if not nominal else current["deploy_w"] / nominal)
+                delivered_fraction=None if not nominal else current["deploy_w"] / nominal,
+                flow=current.get("flow"), outcome=current.get("outcome"), limit=current.get("limit"),
+                no_delivery_s=value(current, "no_delivery_s"), step_s=value(current, "step_s"),
+                pre_feedback_w=value(current, "pre_feedback_w"),
+                hold=value(current, "hold"), mfd_index=value(current, "mfd_index"))
+
+
+def neutral_under_request(nominal_kw, deploy_kw, harvest_k_kw):
+    """Measured samples only. A neutral interval can have several causes."""
+    return (nominal_kw is not None and nominal_kw >= 10
+            and 0 <= deploy_kw < 1 and 0 <= harvest_k_kw < 1)
 
 
 def compare(stock, active):
@@ -135,7 +154,7 @@ def compare(stock, active):
             stock_deploy_kw=reference["deploy_w"] / 1000, active_deploy_kw=current["deploy_w"] / 1000,
             stock_harvest_k_kw=reference["harvest_k_w"] / 1000, active_harvest_k_kw=current["harvest_k_w"] / 1000,
             prior_scale=current["prior_scale"], prior_floor=current.get("prior_floor", 0), prior_budget=previous["budget"], strategy=previous["strategy"],
-            prior_ai_intent=previous.get("ai_intent"),
+            prior_ai_intent=previous.get("ai_intent"), stock_flow=reference.get("flow"),
             **power_fields(previous, current)))
     if not pairs:
         raise ValueError(f"0 matches. Active intervals: {len(active)-1}, stable full-throttle: {eligible}, "
@@ -172,6 +191,10 @@ def main():
         print(f"{len(full)} matched full-cell samples. Median nominal power "
               f"{statistics.median(p['prior_nominal_kw'] for p in full):.1f} kW, "
               f"median delivered {statistics.median(p['active_deploy_kw'] for p in full):.1f} kW.")
+    neutral = sum(neutral_under_request(p["prior_nominal_kw"], p["active_deploy_kw"],
+                                        p["active_harvest_k_kw"]) for p in pairs)
+    print(f"{neutral} matched active samples with at least 10 kW nominal "
+          "and less than 1 kW each of deployment and K recovery.")
     print("These are sample comparisons. Check traffic, Boost, tyres, fuel and entry speed before attributing a loss.")
 
 

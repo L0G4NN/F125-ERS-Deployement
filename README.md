@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**[Download v0.13.1 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.13.1-preview/Adaptive-ERS-2026-0.13.1-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.13.1-preview/Adaptive-ERS-2026-0.13.1-preview.zip) · [Changelog](CHANGELOG.md)
+**[Download v0.14.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.14.0-preview/Adaptive-ERS-2026-0.14.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.14.0-preview/Adaptive-ERS-2026-0.14.0-preview.zip) · [Changelog](CHANGELOG.md)
 
 Adaptive ERS manages battery use for the player and AI in F1 25 offline races, sprints and qualifying with 2026 cars. The game controls actual power delivery and recovery.
 
@@ -100,13 +100,31 @@ Align runs by lap and `dist_m`. The snapshot records actual deployment and recov
 
 To investigate the Silverstone power plateau, check `target_soc_pct`, `planner_w`, `base_cell` and `applied_cell`. The last two fields are available on verified active layers. The comparison CSV calculates nominal power as `applied_cell × max_w` from the previous sample and pairs it with the next measured deployment. A fraction of 0.8 at 350 kW gives 280 kW nominal. A low delivered fraction can reflect track factors, game limits or timing. The SDK exposes no separate instantaneous track factor. Use the optional field probe to check the car's deployment allowance.
 
+### Investigate a plateau before braking
+
+Keep the original log. From the repository root with Python 3.9 or newer, run
+
+```sh
+python tools/summary.py loader.log summary.csv
+```
+
+Open the CSV and filter for `kind=straight`. Find the section by lap and distance. At Monza the timing line divides the main straight into two records. Inspect both, including the one ending at T1 braking. Use `cut_t_s`, `cut_seq`, speed and lap distance to align a recording. Mark Boost presses separately. The log clock starts at the first accepted trace row.
+
+- Compare `entry_soc_pct`, `cut_soc_pct` and `braking_soc_pct`. The cut is the first observed transition below 1 kW of deployment while still on the straight. A missing cut or brake observation leaves the field blank.
+- Check `neutral_s` and `neutral_m`. Both measured deployment and MGU-K recovery were below 1 kW. A steady HUD percentage alone cannot establish this.
+- Compare `reserve_hold_s` with `blocked_deployment_s`. A hold follows a verified zero command for reserve protection. Blocked delivery requires a positive verified nominal command of at least 10 kW and less than 1 kW delivered for at least 0.5 s, even with zero recovery. The initial waiting period counts as low delivery. A confirmed exhausted deployment allowance has its own outcome.
+- Inspect `harvest_kj`, `braking_harvest_kj` and `full_throttle_harvest_kj` on the lap row. A `superclipping_candidate` flags sustained full-throttle recovery alongside speed loss. Check footage for gradient, traffic and other causes.
+- Each lap row covers uninterrupted observed intervals only. Gaps, flashbacks and lap boundaries split the report. Energy is an estimate using interval-start power and the following controller step. Older traces use elapsed log time. Missing command evidence stays unknown.
+
+The addon logs changes to its own MFD selection under `[adaptive-ers-mfd]`. The trace records `mfd_index` for the player and `raw_mode` separately for the game. See [Swofty telemetry capabilities](docs/telemetry-capabilities.md) and the [full-grid benchmark](docs/benchmark.md).
+
 ### Inspect one capture
 
 ```sh
 python tools/response.py loader.log response.csv
 ```
 
-The CSV links each verified command to the next measurement in the same gear and native mode. It includes the change in measured kW per second, time since the last observed Overtake sample, and time under a confirmed zero setting. Recovery and residual counts describe samples, so consecutive rows can describe one event. A missing gear setting stays unknown. Inspect repeated attempts separately using the source row numbers.
+Compare `prior_pre_feedback_w`, `prior_planner_kw` and `prior_nominal_kw` with `deploy_kw`. Convert watts to kW before comparing. An unchanged native layer can have no confirmed command. The CSV links each verified command to the next measurement in the same gear and native mode. It includes the change in measured kW per second, time since the last observed Overtake sample, and time under a confirmed zero setting. Recovery and residual counts describe samples, so consecutive rows can describe one event. A missing gear setting stays unknown. Inspect repeated attempts separately using the source row numbers.
 
 For validation, collect matched offline runs with strategies off, strategies on with straight assist off, and both on. Use the same setup, native mode, weather, fuel and tyres. Compare at similar SOC, speed and distance. Repeat with a selected AI car. Check the end of Spa’s lap for recovery and the exit from La Source for residual output. Mark manual Boost use separately.
 

@@ -4,7 +4,7 @@ import csv
 import math
 from pathlib import Path
 
-from compare_traces import IDENTITY, MARKER, NUMBERS, power_fields, stable
+from compare_traces import IDENTITY, MARKER, NUMBERS, neutral_under_request, power_fields, stable
 
 
 def read_row(text):
@@ -49,7 +49,7 @@ def intervals(lines):
                         zero_since = prev["t_s"]
                 else:
                     zero_since = None
-                yield dict(row=cur["row"], lap=cur["lap"], car=cur["car"], ai=cur["ai"],
+                yield dict(row=cur["row"], seq=cur["seq"], t_s=cur["t_s"], lap=cur["lap"], car=cur["car"], ai=cur["ai"],
                            track=cur["track"], gen=cur["gen"], session=cur["session"],
                            prior_ai_intent=prev.get("ai_intent"),
                            strategy=cur["strategy"], native_mode=cur["raw_mode"], gear=cur["gear"],
@@ -71,7 +71,7 @@ def main():
     parser.add_argument("log", type=Path)
     parser.add_argument("csv", type=Path)
     args = parser.parse_args()
-    count = residual = blocked = 0
+    count = residual = recovery = neutral = 0
     with args.log.open(encoding="utf8", errors="replace") as stream, args.csv.open("x", newline="") as dest:
         for row in intervals(stream):
             if not count:
@@ -79,10 +79,13 @@ def main():
                 writer.writeheader()
             writer.writerow(row)
             count += 1
-            residual += row["prior_nominal_kw"] == 0 and row["deploy_kw"] > 10
-            blocked += ((row["prior_applied_cell"] or 0) >= .95 and row["deploy_kw"] < 1
-                        and row["harvest_kw"] >= 10)
-    print(f"{count} intervals, {residual} residual samples, {blocked} near-full recovery samples")
+            residual += row["prior_nominal_kw"] == 0 and row["deploy_kw"] >= 1
+            recovery += ((row["prior_applied_cell"] or 0) >= .95 and 0 <= row["deploy_kw"] < 1
+                         and row["harvest_kw"] >= 10)
+            neutral += neutral_under_request(row["prior_nominal_kw"], row["deploy_kw"], row["harvest_kw"])
+    print(f"{count} intervals, {residual} residual samples, {recovery} near-full recovery samples")
+    print(f"{neutral} samples with at least 10 kW nominal "
+          "and less than 1 kW each of deployment and K recovery.")
 
 
 if __name__ == "__main__":

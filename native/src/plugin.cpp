@@ -3,6 +3,7 @@
 #include "deployment_layer.hpp"
 #include "straight_assist.hpp"
 #include "adaptive.hpp"
+#include "diagnostics.hpp"
 #include <swofty/events.hpp>
 #include <swofty/live.hpp>
 #include <swofty/mfd.hpp>
@@ -146,9 +147,23 @@ constexpr unsigned trace_limit=144000;
 unsigned trace_rows=0;
 std::chrono::steady_clock::time_point trace_start;
 
+// Only one vehicle is traced. Never attribute power across a missing
+// observation, a lap boundary or a change of driver or controller state.
+struct TraceContext {
+    uint32_t id;
+    unsigned epoch;
+    int lap;
+    bool assist;
+    bool operator==(const TraceContext&) const = default;
+};
+std::optional<TraceContext> trace_context;
+ers::Diagnostics trace_diagnostics;
+int last_mfd=-3;
+
 void trace_sample(const live::Session& session, const live::Car& car, uint64_t sequence,
                   bool control, bool accelerating, std::optional<ers::StrategyMode> mode,
-                  const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, double run_s, const char* gate) {
+                  const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, double run_s, const char* gate,
+                  double step, double pre_feedback_w, bool assist) {
     const auto now=std::chrono::steady_clock::now();
     if(trace_rows==0){
         trace_start=now;
@@ -168,6 +183,20 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
             ? std::max(0.,limit-used) : unknown;
     };
     const auto deploy_limit=ers::read_deploy_limit(swofty::detail::car_ops_table(),car);
+    const auto deploy_left=remaining(deploy_limit,car.ers_deployed_lap);
+    const auto harvest_left=remaining(car.ers_harvest_limit_lap,car.ers_harvested_lap);
+    const TraceContext key{uint32_t(id),timelines[id].epoch,int(car.lap),assist};
+    const std::string_view state=gate;
+    const bool valid=!timelines[id].interrupted && (state=="eligible" || state=="stock" || state=="inputs");
+    if(!valid || trace_rows==0 || trace_context!=key)trace_diagnostics={};
+    if(valid)trace_context=key;
+    else trace_context.reset();
+    const auto applied=layers.gear_fraction(id,false);
+    const bool hold=plan && applied==0 && plan->scale==0 &&
+        (plan->soc<=plan->setpoints.finish || responses[id].holding);
+    const auto diag=trace_diagnostics.observe({step,car.ers_deploy,car.ers_harvest_k,car.throttle,car.brake,
+        live::has(car,SWOFTY_LIVE_HAVE_GEAR)?int(car.gear):-1,int(car.ers_mode),mode?int(*mode):-1,
+        applied,car.ers_max_deploy,hold,deploy_left,harvest_left});
     swofty::log("[adaptive-ers-trace] row=%u t_s=%.3f seq=%llu gen=%u session=%u"
         " car=%u participant=%u player=%d ai=%d lap=%d dist_m=%.1f speed_mps=%.2f"
         " soc_pct=%.2f store_j=%.0f capacity_j=%.0f deploy_w=%.0f max_w=%.0f harvest_k_w=%.0f harvest_h_w=%.0f"
@@ -177,7 +206,9 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         " priority=%.3f weighted_demand_j=%.0f recovery_credit_j=%.0f lap_budget_j=%.0f prior_floor=%.2f applied_floor=%.2f harvest_streak_s=%.2f"
         " target_soc_pct=%.2f planner_w=%.0f base_cell=%.4f applied_cell=%.4f run_s=%.2f lag_s=%.2f residual_s=%.2f blocked_s=%.2f"
         " epoch=%u steer=%.4f assist=%d ready_cells=%u coverage_pct=%.2f section_finish_j=%.0f"
-        " power_error_w=%.0f net_error_j=%.0f deploy_left_j=%.0f harvest_left_j=%.0f ai_intent=%s driver_id=%d track=%s",
+        " power_error_w=%.0f net_error_j=%.0f deploy_left_j=%.0f harvest_left_j=%.0f"
+        " step_s=%.6f flow=%s outcome=%s limit=%s no_delivery_s=%.3f prior_nominal_w=%.1f pre_feedback_w=%.1f hold=%d mfd_index=%d"
+        " ai_intent=%s driver_id=%d track=%s",
         ++trace_rows,elapsed,static_cast<unsigned long long>(sequence),session.generation,session.type,
         id,car.participant,int(live::is_player(car)),int(live::ai_driving(car)),car.lap,car.lap_m,car.speed,
         soc,car.ers_store,car.ers_capacity,car.ers_deploy,car.ers_max_deploy,car.ers_harvest_k,car.ers_harvest_h,
@@ -198,10 +229,11 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         previous_floor,layers.applied_floor(id),straights[id].recovery_s,
         plan?plan->trajectory*100.:unknown,plan?plan->scale*car.ers_max_deploy:unknown,
         layers.gear_fraction(id,true),layers.gear_fraction(id,false),run_s,responses[id].lag_s,responses[id].tail_s,responses[id].blocked_s,
-        timelines[id].epoch,live::has(car,SWOFTY_LIVE_HAVE_STEER)?car.steer:unknown,int(straight_assist.get()),
+        timelines[id].epoch,live::has(car,SWOFTY_LIVE_HAVE_STEER)?car.steer:unknown,int(assist),
         sections.ready,100.*sections.ready/ers::road_cells,finish.value_or(unknown),
         sections.power_error_w.value_or(unknown),sections.net_error_j.value_or(unknown),
-        remaining(deploy_limit,car.ers_deployed_lap),remaining(car.ers_harvest_limit_lap,car.ers_harvested_lap),
+        deploy_left,harvest_left,step,diag.flow,diag.outcome,diag.limit,diag.blocked_s,diag.nominal_w,
+        pre_feedback_w,int(hold),live::is_player(car)?last_mfd:-1,
         ers::name(ai_strategies[id].intent),driver?int(driver->driver):-1,last_track.c_str());
     if(trace_rows==trace_limit)swofty::log("[adaptive-ers] trace complete (%u samples)",trace_limit);
 }
@@ -211,6 +243,8 @@ void suspend_all(const char* why){
     tick_elapsed=log_elapsed=fresh_elapsed=0;
 }
 void clear() {
+    trace_context.reset();
+    last_mfd=-3;
     for(uint32_t id=0;id<identities.size();++id)
         if(identities[id] || layers.has_lease(id))reset_car(id);
     if(generation){
@@ -328,7 +362,13 @@ RaceContexts race_contexts(const live::Session& session,const Grid& cars,
 
 std::optional<ers::StrategyMode> player_selection() {
     const auto index=mfd::value("ers_strategy");
-    return index && *index<3 ? ers::strategy_mode(static_cast<int>(*index)) : std::nullopt;
+    const int selected=!index ? -1 : *index<3 ? int(*index) : -2;
+    if(selected!=last_mfd){
+        swofty::log("[adaptive-ers-mfd] index=%d selection=%s",selected,
+            selected<0 ? (index ? "invalid" : "unavailable") : ers::name(*ers::strategy_mode(selected)));
+        last_mfd=selected;
+    }
+    return ers::strategy_mode(selected);
 }
 
 void frame(double dt, void*) {
@@ -452,6 +492,7 @@ void frame(double dt, void*) {
     const auto selection=player_selection();
     const char* blocked=!control ? "stock" : !lifecycle_ready ? "lifecycle" :
                         !ops ? "no_car_ops" : !grid_ok ? "grid" : nullptr;
+    bool traced=false;
     const bool log_now=log_elapsed>=1.0;if(log_now)log_elapsed=0;
     // Use vehicle IDs, never UDP slots or classification positions.
     for(uint32_t id=0;id<states.size();++id){
@@ -611,6 +652,8 @@ void frame(double dt, void*) {
         const char* gate=blocked ? blocked : d.reason==ers::Reason::invalid ? "invalid" :
                          !mode ? "no_strategy" : !strategy ? "native_mode" :
                          sample.deploy_w<0 ? "negative_power" : !accelerating ? "inputs" : nullptr;
+        const double pre_feedback_w=tracing && strategy ? strategy->scale*sample.max_deploy_w :
+            std::numeric_limits<double>::quiet_NaN();
         if(!gate){
             feedback.adjust(*strategy,*input,c->gear,c->ers_mode,c->ers_harvest_k,run_s);
             if(feedback.blocked_s>=.5 && feedback.blocked_s-input->step_s<.5)
@@ -634,7 +677,11 @@ void frame(double dt, void*) {
         if(clipping)swofty::log("[adaptive-ers-clip] car=%u lap=%d dist_m=%.1f speed_kmh=%.1f soc_pct=%.1f harvest_kw=%.1f prior_floor=%.2f layer=%s gate=%s",
             id,c->lap,c->lap_m,c->speed*3.6,100.*strategy->soc,c->ers_harvest_k/1000.,prior_floor,
             ers::name(layers.status(id)),gate?gate:"eligible");
-        if(tracing)trace_sample(s,*c,*seq,control,accelerating,mode,strategy,prior_scale,prior_floor,run_s,gate?gate:"eligible");
+        if(tracing){
+            trace_sample(s,*c,*seq,control,accelerating,mode,strategy,prior_scale,prior_floor,run_s,
+                         gate?gate:"eligible",step,pre_feedback_w,assist_now);
+            traced=true;
+        }
         if(!log_now)continue;
         char forecast_fields[512]{};
         if(learn_now && d.reason!=ers::Reason::invalid && c->ers_mode>=0 && c->ers_mode<4){
@@ -679,10 +726,11 @@ void frame(double dt, void*) {
             strategy?strategy->budget_source:"none",run_s,feedback.tail_s,feedback.blocked_s,100.*voters[id].ready/ers::road_cells,
             ers::name(ai_state.intent),tactics[id].ahead_ms,tactics[id].behind_ms,100.*tactics[id].recent_gain,forecast_fields);
     }
+    if(!traced)trace_context.reset();
 }
 }
 SWOFTY_ON_LOAD {
-    swofty::log("[adaptive-ers] v0.13.1 ERS Strategy");
+    swofty::log("[adaptive-ers] v0.14.0 ERS Strategy");
     lifecycle_ready=true;
     auto subscribe=[](const char* event,SwoftyEventFn callback){
         if(swofty::events::subscribe(event,callback)!=swofty::events::Result::ok){

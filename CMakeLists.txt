@@ -14,6 +14,7 @@ function(add_ers_test name)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+add_ers_test(diagnostics_tests tests/test_diagnostics.cpp)
 add_ers_test(controller_tests tests/test.cpp)
 add_ers_test(adaptive_tests tests/test_adaptive.cpp)
 add_ers_test(ai_race_tests tests/test_ai_race.cpp)
@@ -29,6 +30,7 @@ add_ers_test(authority_tests tests/test_authority.cpp)
 
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME summary_tests COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_summary.py")
   add_test(NAME trace_comparison_tests
            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_compare_traces.py")
 endif()

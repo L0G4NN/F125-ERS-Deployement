@@ -2,16 +2,29 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 2.9 |
-| Updated | 15 December 2026 |
+| Revision | 3.0 |
+| Updated | 18 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.13.1 preview |
-| Main baseline | v0.13.0 preview |
+| Development preview | v0.14.0 preview |
+| Main baseline | v0.13.1 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Windows only, offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.14.0 Electrical diagnostics
+
+The selected trace vehicle gets a read-only observer. It never feeds strategy, learning, layer application or the existing recovery-based refusal detector. The current sample records deployment and MGU-K recovery as independent signals. Each becomes active at 1 kW. Flow is NEUTRAL, DEPLOYING, HARVESTING, MIXED or UNKNOWN. Negative or missing power cannot establish neutral flow.
+
+The previous verified active gear fraction multiplied by its maximum power gives `prior_nominal_w`. A stable comparison needs the same strategy, forward gear and Medium or Hotlap mode at both samples, at least 90% throttle, at most 2% brake and a positive step up to 250 ms. Reset attribution across car, epoch, lap, assist or trace changes. Unverified commands stay unknown. A native layer without readback cannot establish a blocked command.
+
+- Zero nominal power gives RESERVE_HOLD when the previous zero protected the target, ZERO_REQUEST otherwise, or RESIDUAL_DEPLOYMENT if at least 1 kW is still delivered.
+- With positive nominal power and less than 1 kW delivered, exhausted deployment allowance gives LIMIT_REACHED. With at least 10 kW nominal, LOW_DELIVERY becomes BLOCKED_DEPLOYMENT after 0.5 s. This classification also works with zero harvesting. It cannot identify the underlying game mechanism.
+- Other responses below half nominal give PARTIAL_DELIVERY. Remaining deliveries of at least 1 kW give DELIVERING. Otherwise outcome is UNKNOWN.
+- `limit` identifies which measured lap allowances have reached zero. `hold` records current verified reserve protection. `pre_feedback_w` comes before response feedback and `planner_w` after it. These are estimates before layer rounding. MFD indices are 0 Charge, 1 Race, 2 Qualify, -1 unavailable or AI and -2 invalid.
+- Summary straights require at least 90% throttle, no more than 2% brake and absolute steering up to 0.10. A possible superclipping event requires at least 0.5 s in one forward gear and native mode at 95% throttle or higher, at least 10 kW recovery, under 1 kW deployment and a speed drop of at least 2 km/h from the start of recovery. This is a review threshold, with no automatic intervention.
+- The [benchmark](benchmark.md) covers synthetic CPU and memory use. Live performance, independent Boost input and the original Monza event remain unverified. See [SDK capabilities](telemetry-capabilities.md).
 
 ### 0.13.1 Maintenance
 
@@ -234,15 +247,16 @@ CI baseline evidence: controller, learning, profile-map, strategy, energy-flow, 
 | A13 | Automatic profile usable across circuits, including layout without preloaded manual map | synthetic; REQUIRED multi-circuit live |
 | A14 | Graphical editor, persisted custom maps and versioned settings | PROPOSED; not implemented |
 | A15 | Stable performance with full grid across long races, bounded layer/log overhead | Mock endurance covered. REQUIRED in-game benchmark |
+| A16 | Separate neutral flow, reserve protection and non-delivery with stable previous commands | Synthetic coverage. REQUIRED matched Monza runs |
 
 Game validation sequence: install the current preview in a clean offline profile. Disable apply_strategy and old ERS mods; capture stock player and AI on a known circuit (Bahrain first) using matched difficulty, setup, fuel, tyres, weather and session. Obtain at least three complete constant-native-mode laps where possible, and comparable qualifying out/flying/in laps. Re-run with player strategies one at a time, then AI separately, then both. Compare lap/sector times, acceleration and speed by distance, actual SOC/energy harvested and deployed, native mode/boost, layer status and cleanup. Repeat same scenarios for high/low SOC, pit, safety car, flag, reset, flashback, pause, end/unload and role changes. Test long and short straights, different circuit and target Steam/EA builds. Do not define a universal acceptable pace delta without baseline variance and user-approved tolerance; set matched A/B acceptance bounds before approving a release. Record CPU/frame time, sample rate, logs and memory over long runs. Roll back/disable immediately if cleanup, boost or AI pace is incorrect.
 
 ## 11. Next work, in order
 
-- **0.13.1 — Maintenance.** Correct trace matching, add capture and geometry diagnostics, synchronise releases and documentation, and add reporting templates.
-- **0.14.0 — Diagnostics.** Align gameplay footage with logs. Investigate independent Boost detection, MFD input, requested and delivered power, limiting factors, structured export, lap summaries and full-grid CPU and memory overhead. Verify cleanup on reset, rebuild and unload.
-- **0.15.0 — Native control and AI parity.** Review supported SDK capabilities. Measure Medium and Hotlap response separately for player and AI. Quantify control authority, preserve Boost and Overtake and assess alternatives before considering upstream changes.
-- **0.16.0 — Calibration.** Use measured evidence to refine AI energy consumption, straight allocation, recovery forecasts and clipping. Validate qualifying, long races and player/AI parity across circuits.
+- **0.14.0 — Diagnostics.** Implemented trace classification, structured exports, MFD logging and synthetic full-grid benchmarking. Next collect matched footage and traces, verify live overhead, Boost timing and cleanup.
+- **0.15.0 — Native control and AI parity.** Measure Medium and Hotlap response for player and AI, track factors, usable harvesting authority and whether straight assist suppresses useful recovery. Preserve Boost and Overtake. Assess supported interfaces before considering upstream changes.
+- **0.16.0 — Calibration.** Compare deployment, neutral running and recovery using straight length, traffic, energy and expected braking. Validate qualifying, long races and player/AI parity. Any active recovery change requires demonstrated control authority.
+- **0.17.0 — Predictive energy management.** Forecast braking recovery, next corner exit SOC and the value of energy in later acceleration zones. Compare against current targets using matched laps.
 - **Later research.** Retain the proposed circuit editor and require independent evidence before changing native harvesting.
 
 ## 12. Version history and source trail

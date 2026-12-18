@@ -225,6 +225,7 @@ void capture_log(const char* format, ...) {
     if(std::strstr(line,"[adaptive-ers] trace started"))++trace_starts;
     if(std::strstr(line,"[adaptive-ers] trace reset"))++trace_resets;
     if(std::strstr(line,"[adaptive-ers-trace]")){
+        assert(std::strlen(line)<sizeof(line)-1 && std::strstr(line," track="));
         ++trace_rows;
         last_trace=line;
     }
@@ -700,6 +701,8 @@ void test_trace() {
     assert(has("epoch=") && has("steer=") && has("coverage_pct=0.00"));
     assert(has("deploy_left_j=12876544 harvest_left_j=3345679"));
     assert(has("prior_floor=0.00 applied_floor=0.00 harvest_streak_s=0.00"));
+    assert(has("step_s=0.100000") && has("mfd_index=0") && has("outcome=UNKNOWN"));
+    assert(has("prior_nominal_w=nan") && has("hold=0") && has("pre_feedback_w=0.0"));
     assert(has("gate=stock") && has("deployed_lap_j=123456 harvested_lap_j=654321 harvest_limit_j=4000000"));
     tick(0.1,nullptr);
     assert(trace_rows==2); // Duplicate sequence.
@@ -733,8 +736,40 @@ void test_trace() {
     advance(1);
     trace_enabled=true;
     advance(1);
+    assert(has("mfd_index=0") && has("outcome=UNKNOWN"));
     assert(trace_starts==2 && trace_resets==1);
     assert(trace_rows==6008 && has("row=1 t_s=0.000"));
+    // Monza-like plateau. A zero command at the Race reserve must be
+    // distinguishable from no delivery with a positive verified command.
+    const auto saved_speed=speed_mps, saved_deploy=player_deploy, saved_harvest=harvest_w;
+    const int saved_percent=percent;
+    raw_mode=1;
+    strategy_enabled=true;
+    percent=70;
+    speed_mps=325.f/3.6f;
+    player_deploy=harvest_w=0;
+    player_store=920000.f;
+    mfd_index=1;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(2);
+    assert(has("flow=NEUTRAL outcome=RESERVE_HOLD") && has("hold=1 mfd_index=1"));
+    mfd_index=2;
+    advance(1);
+    assert(has("outcome=UNKNOWN") && has("mfd_index=2"));
+    advance(6);
+    assert(has("flow=NEUTRAL outcome=BLOCKED_DEPLOYMENT") && has("blocked_s=0.00"));
+    fire(SWOFTY_EVENT_PAUSE);
+    fire(SWOFTY_EVENT_RESUME);
+    advance(1);
+    assert(has("outcome=UNKNOWN"));
+    speed_mps=saved_speed;
+    player_deploy=saved_deploy;
+    harvest_w=saved_harvest;
+    percent=saved_percent;
+    player_store=2e6f;
+    strategy_enabled=false;
+    raw_mode=2;
+    mfd_index=0;
     fire(SWOFTY_EVENT_SESSION_END);
     trace_enabled=false;
 }
