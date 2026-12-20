@@ -3,15 +3,23 @@
 | Document control | Value |
 |---|---|
 | Revision | 3.0 |
-| Updated | 18 December 2026 |
+| Updated | 20 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.14.0 preview |
-| Main baseline | v0.13.1 preview |
+| Development preview | v0.15.0 preview |
+| Main baseline | v0.14.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Windows only, offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.15.0 Measured delivery
+
+This section takes precedence over earlier behaviour. Retain global safety, pause and session-end cleanup. After the leader takes the flag, a running car remains eligible until its own result changes. For qualifying only, a physically plausible wrap with an unchanged counter advances an internal lap ordinal. Raw telemetry keeps the game lap. A discontinuity still interrupts learning.
+
+The per-car session model takes stable intervals within mixed laps without treating the entire lap as stock. Separate Medium and Hotlap, gear and 20 km/h bands. Require verified prior fraction at least 0.95, forward motion, straight inputs at 95% throttle or more, surplus over ten percentage points, known deployment allowance greater than half a second at maximum and no override. Estimate the full-setting fraction from measured power divided by previous nominal power, capped at one. Publish after three observations. After 32 samples use a rolling update with weight 1/32. The model resets on rewind, rebuild, identity, configuration or session changes. A pause breaks attribution.
+
+At less than 1 kW for 0.5 seconds, count at most one vote per section per lap. Two consecutive laps in the same native mode confirm a weak section. Ignore stale votes and retract a vote on renewed strong delivery. On that straight only, discount half of future weak-section time in the pacing calculation, bounded to a factor of 1.15. Require observed power at least 25% and estimated power at least 35% of maximum, positive trajectory surplus and a known endpoint. Preserve all pending-power and reserve protections. No electrical limit, native mode or harvest writes. No claim of game-side power authority.
 
 ### 0.14.0 Electrical diagnostics
 

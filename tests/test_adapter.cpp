@@ -24,6 +24,9 @@ unsigned session_reads = 0, car_reads = 0, player_rows = 0;
 bool include_ai = true, ai_driving = false, coherent = true, learning = true;
 bool observe = true, strategy_enabled = true, mfd_present = true, ai_present = false;
 uint32_t mfd_index = 1;
+bool chequered=false;
+uint8_t player_result=2;
+unsigned crossings=0,rollbacks=0;
 int lap_number = 0, percent = 0, raw_mode = 1;
 float track_length_m = 5000;
 std::optional<float> player_store;
@@ -125,6 +128,7 @@ int read_session(SwoftyLiveSession* out) {
     out->have = SWOFTY_LIVE_SHAVE_TYPE | SWOFTY_LIVE_SHAVE_CARS | SWOFTY_LIVE_SHAVE_TRACK_LENGTH |
         SWOFTY_LIVE_SHAVE_TRACK_NAME | SWOFTY_LIVE_SHAVE_SAFETY_CAR | SWOFTY_LIVE_SHAVE_RED_FLAG |
         SWOFTY_LIVE_SHAVE_YELLOW | SWOFTY_LIVE_SHAVE_HUD | SWOFTY_LIVE_SHAVE_PLAYER;
+    out->chequered=chequered;
     out->generation = session_generation;
     out->cars = grid_size ? grid_size : 1 + unsigned(ai_present);
     out->racers = out->cars + unsigned(wrong_count);
@@ -179,7 +183,7 @@ int read_car(uint32_t id, SwoftyLiveCar* out) {
     out->ers_harvest_limit_lap = 4000000;
     out->gear = gear;
     out->pit_state = player ? player_pit : 0;
-    out->result_status = 2;
+    out->result_status = player ? player_result : 2;
     out->speed = speed_mps;
     out->ers_harvest_k = harvest_w;
     out->ers_max_deploy = 350000;
@@ -229,6 +233,8 @@ void capture_log(const char* format, ...) {
         ++trace_rows;
         last_trace=line;
     }
+    if(std::strstr(line,"[adaptive-ers-crossing] car=12 "))++crossings;
+    if(std::strstr(line,"[adaptive-ers-rollback] car=12 "))++rollbacks;
     unsigned id = 0;
     if(std::sscanf(line,"[adaptive-ers] car=%u ",&id) == 1 && id == player_id){
         ++player_rows;
@@ -357,6 +363,16 @@ void test_race_controls() {
     advance(1);
     assert_charge();
 
+    chequered=true;
+    advance(1);
+    assert_charge(); // leader already finished, player still running
+    player_result=3;
+    advance(1);
+    assert_stock();
+    chequered=false;
+    player_result=2;
+    advance(1);
+    assert_charge();
     player_brake = 0.3f;
     advance(1);
     assert_stock();
@@ -680,6 +696,31 @@ void test_signed_power_and_line() {
     strategy_enabled=true;
 }
 
+void test_flying_start(){
+    const auto old_length=track_length_m,old_speed=speed_mps;
+    const auto old_percent=percent;
+    const auto before=crossings,rewinds=rollbacks;
+    session_type=8;
+    track_length_m=1200;speed_mps=84;percent=99;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(1);
+    percent=0;
+    advance(1);
+    assert(crossings==before+1 && rollbacks==rewinds);
+    percent=2;
+    advance(1);
+    percent=1;
+    advance(1);
+    assert(rollbacks==rewinds+1);
+    fire(SWOFTY_EVENT_PAUSE);
+    fire(SWOFTY_EVENT_RESUME);
+    percent=99;
+    advance(1);
+    assert(rollbacks==rewinds+2);
+    fire(SWOFTY_EVENT_SESSION_END);
+    track_length_m=old_length;speed_mps=old_speed;percent=old_percent;
+}
+
 void test_trace() {
     assert(trace_rows==0);
     const auto has=[](const char* field){ return last_trace.find(field)!=std::string::npos; };
@@ -698,6 +739,7 @@ void test_trace() {
     assert(has("control=0") && has("budget=charge_target") && has("requested_scale=0.0000"));
     assert(has("layer=native applied_scale=1.00") && tokens.empty());
     assert(has("track_m=") && has("driver_id=-1 track=test"));
+    assert(has("energy_cells=0") && has("pacing_factor=1.0000") && has("response_samples=0"));
     assert(has("epoch=") && has("steer=") && has("coverage_pct=0.00"));
     assert(has("deploy_left_j=12876544 harvest_left_j=3345679"));
     assert(has("prior_floor=0.00 applied_floor=0.00 harvest_streak_s=0.00"));
@@ -976,6 +1018,7 @@ int main() {
     test_qualifying_controls();
     test_eligibility();
     test_signed_power_and_line();
+    test_flying_start();
     test_trace();
     test_ai_tactics();
     test_grid(22,70);

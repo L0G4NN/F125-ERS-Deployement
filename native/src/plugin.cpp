@@ -3,6 +3,7 @@
 #include "deployment_layer.hpp"
 #include "straight_assist.hpp"
 #include "adaptive.hpp"
+#include "delivery.hpp"
 #include "diagnostics.hpp"
 #include <swofty/events.hpp>
 #include <swofty/live.hpp>
@@ -34,6 +35,7 @@ SWOFTY_SETTING(int, max_soc_percent, 80);
 namespace {
 std::array<ers::Response,live::max_cars> responses{};
 std::array<ers::Sections,live::max_cars> voters{};
+std::array<ers::DeliveryMap,live::max_cars> delivery{};
 ers::Circuit circuit;
 std::string circuit_key;
 void save_geometry(){
@@ -103,6 +105,8 @@ struct Timeline {
     double pos{},capacity{};
     unsigned epoch{};
     bool interrupted{},controlled{};
+    int extra_laps{};
+    bool assist{};
 };
 std::array<Timeline,live::max_cars> timelines{};
 void cut(uint32_t id,const char* why){
@@ -112,6 +116,7 @@ void cut(uint32_t id,const char* why){
         if(identities[id])swofty::log("[adaptive-ers-reset] car=%u lap=%d epoch=%u reason=%s",id,t.lap,t.epoch,why);
     }
     t.interrupted=true;
+    delivery[id].interrupt();
     learners[id].interrupt();
     voters[id].interrupt();
     responses[id].interrupt();
@@ -127,6 +132,7 @@ void suspend_car(uint32_t id,const char* why){
 }
 void reset_car(uint32_t id,const char* why="session"){
     suspend_car(id,why);
+    delivery[id]={};
     if(!identities[id])return;
     learning_active[id]=false;
     auto& t=timelines[id];
@@ -163,7 +169,7 @@ int last_mfd=-3;
 void trace_sample(const live::Session& session, const live::Car& car, uint64_t sequence,
                   bool control, bool accelerating, std::optional<ers::StrategyMode> mode,
                   const std::optional<ers::StrategyPlan>& plan, float previous_scale, float previous_floor, double run_s, const char* gate,
-                  double step, double pre_feedback_w, bool assist) {
+                  double step, double pre_feedback_w, bool assist, double factor) {
     const auto now=std::chrono::steady_clock::now();
     if(trace_rows==0){
         trace_start=now;
@@ -208,6 +214,7 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         " epoch=%u steer=%.4f assist=%d ready_cells=%u coverage_pct=%.2f section_finish_j=%.0f"
         " power_error_w=%.0f net_error_j=%.0f deploy_left_j=%.0f harvest_left_j=%.0f"
         " step_s=%.6f flow=%s outcome=%s limit=%s no_delivery_s=%.3f prior_nominal_w=%.1f pre_feedback_w=%.1f hold=%d mfd_index=%d"
+        " expected_full_w=%.0f response_samples=%u weak_cells=%u pacing_factor=%.4f energy_cells=%u"
         " ai_intent=%s driver_id=%d track=%s",
         ++trace_rows,elapsed,static_cast<unsigned long long>(sequence),session.generation,session.type,
         id,car.participant,int(live::is_player(car)),int(live::ai_driving(car)),car.lap,car.lap_m,car.speed,
@@ -234,6 +241,8 @@ void trace_sample(const live::Session& session, const live::Car& car, uint64_t s
         sections.power_error_w.value_or(unknown),sections.net_error_j.value_or(unknown),
         deploy_left,harvest_left,step,diag.flow,diag.outcome,diag.limit,diag.blocked_s,diag.nominal_w,
         pre_feedback_w,int(hold),live::is_player(car)?last_mfd:-1,
+        delivery[id].expected_w,delivery[id].samples,delivery[id].weak_cells(car.ers_mode),
+        factor,sections.calibrated(car.ers_mode,control),
         ers::name(ai_strategies[id].intent),driver?int(driver->driver):-1,last_track.c_str());
     if(trace_rows==trace_limit)swofty::log("[adaptive-ers] trace complete (%u samples)",trace_limit);
 }
@@ -374,6 +383,7 @@ std::optional<ers::StrategyMode> player_selection() {
 void frame(double dt, void*) {
     auto rebuilt=rebuilt_cars.exchange(0);
     while(rebuilt){
+        delivery[std::countr_zero(rebuilt)]={};
         suspend_car(std::countr_zero(rebuilt),"rebuild");
         rebuilt &= rebuilt-1;
     }
@@ -432,7 +442,7 @@ void frame(double dt, void*) {
     constexpr uint64_t session_bits=SWOFTY_LIVE_SHAVE_TYPE|SWOFTY_LIVE_SHAVE_CARS|SWOFTY_LIVE_SHAVE_TRACK_LENGTH|SWOFTY_LIVE_SHAVE_TRACK_NAME|SWOFTY_LIVE_SHAVE_SAFETY_CAR|SWOFTY_LIVE_SHAVE_RED_FLAG|SWOFTY_LIVE_SHAVE_YELLOW|SWOFTY_LIVE_SHAVE_HUD;
     if((s.have&session_bits)!=session_bits || s.type<5 || s.type>17 ||
        live::game_mode(s)==live::GameMode::time_trial || s.hud_visible!=1 || s.hud_hidden_by ||
-       s.safety_car!=0 || s.red_flag!=0 || s.yellow_sectors!=0 || s.chequered ||
+       s.safety_car!=0 || s.red_flag!=0 || s.yellow_sectors!=0 ||
        !std::isfinite(s.track_length_m) || s.track_length_m<=0 || !s.track_name[0]){
         suspend_all("session_gate");return;
     }
@@ -499,6 +509,8 @@ void frame(double dt, void*) {
         const auto& c=cars[id];
         constexpr uint64_t bits=SWOFTY_LIVE_HAVE_IDENT|SWOFTY_LIVE_HAVE_SPEED|SWOFTY_LIVE_HAVE_PEDALS|SWOFTY_LIVE_HAVE_ERS_STORE|SWOFTY_LIVE_HAVE_ERS_POWER|SWOFTY_LIVE_HAVE_ERS_MODE|SWOFTY_LIVE_HAVE_PROGRESS|SWOFTY_LIVE_HAVE_CLASS|SWOFTY_LIVE_HAVE_PIT;
         if(!c||c->vehicle!=id||!live::is_racer(*c)||c->ers_class!=1||(c->have&bits)!=bits){suspend_car(id,"car_gap");continue;}
+        // The leader's flag is global. Drivers behind may still be on a timed lap.
+        if(s.chequered && c->result_status!=2){suspend_car(id,"finished");continue;}
         const bool player=live::is_player(*c), ai=live::ai_driving(*c);
         if(!player&&!ai){
             if(identities[id])voters[id].discard(circuit);
@@ -534,7 +546,31 @@ void frame(double dt, void*) {
                                c->throttle>=0.90 && c->brake<=0.02;
         auto& t=timelines[id];
         if(sample.lap>=0 && sample.pos>=0 && sample.pos<1){
+            // Keep raw lap numbers in the trace and race tactics. Give the
+            // learner a continuous ordinal on out-lap to flying-lap transitions.
+            if(session_kind==ers::StrategySession::qualifying && sample.lap<10000){
+                const int previous_raw=t.lap-t.extra_laps;
+                // A flashback across an unnumbered start moves distance
+                // forward but returns to the preceding logical lap.
+                if(t.extra_laps && t.interrupted && sample.lap==previous_raw &&
+                   t.pos<.25 && sample.pos>.75)--t.extra_laps;
+                if(sample.lap<previous_raw)t.extra_laps=0; // conservative rollback
+                if(t.extra_laps && sample.lap==previous_raw+1 && t.pos<.015 && sample.pos<.015)
+                    --t.extra_laps; // the game counter caught up one poll later
+                if(!t.interrupted && sample.active && t.extra_laps<128 &&
+                   ers::flying_start(previous_raw,sample.lap,t.pos,sample.pos,s.track_length_m,c->speed,step)){
+                    ++t.extra_laps;
+                    ++t.epoch;
+                    trajectories[id]={};
+                    responses[id].interrupt();
+                    straights[id]={};
+                    delivery[id].interrupt();
+                    swofty::log("[adaptive-ers-crossing] car=%u lap=%d epoch=%u",id,c->lap,t.epoch);
+                }
+                sample.lap+=t.extra_laps;
+            }
             if(t.lap>=0 && (sample.lap<t.lap || (sample.lap==t.lap && sample.pos+1e-5<t.pos))){
+                delivery[id]={};
                 cut(id,"rewind");
                 voters[id].rewind(circuit,sample.lap,sample.pos);
                 learners[id].rewind(sample.lap);
@@ -546,6 +582,7 @@ void frame(double dt, void*) {
         if(sample.capacity_j>0 && std::isfinite(sample.capacity_j)){
             if(t.capacity && std::abs(sample.capacity_j-t.capacity)>1){
                 cut(id,"capacity");
+                delivery[id]={};
                 voters[id].discard(circuit);
                 learners[id].reset();
                 t.capacity=0;
@@ -556,6 +593,10 @@ void frame(double dt, void*) {
         auto car_base=base;
         auto& ai_state=ai_strategies[id];
         if(t.controlled!=control)ai_state={};
+        if(t.assist!=assist_now || t.controlled!=control){
+            delivery[id]={};
+            t.assist=assist_now;
+        }
         std::optional<ers::StrategyMode> mode;
         if(d.reason!=ers::Reason::invalid){
             if(player && !ai && live::has(s,SWOFTY_LIVE_SHAVE_PLAYER) && s.player==int(id))
@@ -579,12 +620,13 @@ void frame(double dt, void*) {
             responses[id].interrupt();
             t.controlled=control;
         }
-        const ers::EnergyPoint point{c->lap,c->ers_mode,sample.pos,sample.store_j,sample.capacity_j,
+        const ers::EnergyPoint point{sample.lap,c->ers_mode,sample.pos,sample.store_j,sample.capacity_j,
             step,on_straight,control || layers.has_lease(id),sample.throttle,sample.brake,sample.deploy_w,sample.max_deploy_w};
         if(!valid)cut(id,!sample.active ? "inactive" : "invalid_snapshot");
         else t.interrupted=false;
         if(!learn_now){
             if(learning_active[id]){
+                delivery[id]={};
                 voters[id].discard(circuit);
                 learners[id].reset();
                 swofty::log("[adaptive-ers-reset] car=%u reason=learning_disabled",id);
@@ -626,6 +668,18 @@ void frame(double dt, void*) {
         std::optional<ers::StrategyInput> input;
         const double run_s=learn_now && mode && sample.throttle>=.9 && sample.brake<=.02 ?
             circuit.horizon(sample.pos,s.track_length_m,c->speed,feedback.refusals(c->ers_mode)) : 0.;
+        auto& model=delivery[id];
+        double factor=1.;
+        const bool modelling=learn_now && assist_now && !blocked && valid && mode &&
+            *mode!=ers::StrategyMode::charge && on_straight && sample.throttle>=.95 &&
+            (c->ers_mode==1 || c->ers_mode==3) && live::has(*c,SWOFTY_LIVE_HAVE_GEAR) &&
+            live::has(*c,SWOFTY_LIVE_HAVE_ERS_LAP) && c->ers_deployed_lap>=0 && c->speed>=50;
+        if(modelling){
+            const double left=ers::read_deploy_limit(ops,*c)-c->ers_deployed_lap;
+            model.observe({sample.lap,c->ers_mode,c->gear,*mode,sample.pos,c->speed,step,
+                sample.deploy_w,sample.max_deploy_w,sample.throttle,sample.brake,
+                sample.store_j/sample.capacity_j-setpoints.finish,left});
+        }else model.interrupt();
         std::optional<ers::StrategyPlan> strategy;
         const bool tracing=trace_id==static_cast<int>(id) ||
             (trace_id==-1 && player && live::has(s,SWOFTY_LIVE_SHAVE_PLAYER) && s.player==int(id));
@@ -634,8 +688,12 @@ void frame(double dt, void*) {
             input=ers::StrategyInput{*mode,car_base,sample.pos,s.track_length_m,c->speed,sample.store_j,
                 sample.capacity_j,sample.deploy_w,sample.max_deploy_w,sample.throttle,sample.brake,
                 std::max(step,poll_interval),on_straight,
-                trajectory.target(c->lap,*mode,sample.pos,sample.store_j/sample.capacity_j,setpoints.finish,sample.capacity_j),
+                trajectory.target(sample.lap,*mode,sample.pos,sample.store_j/sample.capacity_j,setpoints.finish,sample.capacity_j),
                 ai_state.pressing()};
+            if(modelling && input->trajectory && sample.store_j/sample.capacity_j>*input->trajectory){
+                factor=model.factor(circuit,s.track_length_m,run_s);
+                input->delivery_factor=factor;
+            }
             const auto& local=learner.road_modes[c->ers_mode];
             strategy=ers::plan_strategy(*input,
                 learn_now?&learner.stock_modes[c->ers_mode]:nullptr,learn_now?&local:nullptr,
@@ -655,7 +713,7 @@ void frame(double dt, void*) {
         const double pre_feedback_w=tracing && strategy ? strategy->scale*sample.max_deploy_w :
             std::numeric_limits<double>::quiet_NaN();
         if(!gate){
-            feedback.adjust(*strategy,*input,c->gear,c->ers_mode,c->ers_harvest_k,run_s);
+            feedback.adjust(*strategy,*input,c->gear,c->ers_mode,c->ers_harvest_k,run_s/factor);
             if(feedback.blocked_s>=.5 && feedback.blocked_s-input->step_s<.5)
                 swofty::log("[adaptive-ers-blocked] car=%u ai=%d lap=%d dist_m=%.1f soc=%.3f gear=%d",id,int(ai),c->lap,c->lap_m,strategy->soc,int(c->gear));
             // Each layer change flushes the core's car tables. Round down to five-percent
@@ -665,7 +723,9 @@ void frame(double dt, void*) {
                 c->throttle,c->ers_capacity,c->ers_max_deploy) : 0.f;
             const float floor=std::min(scale,ers::StraightAssist::quantize(request,prior_floor));
             layers.apply(ops,*c,scale,floor,straights[id].reported);
-            feedback.command(c->gear,c->ers_mode,*mode,layers.gear_fraction(id,false));
+            const auto applied=layers.gear_fraction(id,false);
+            feedback.command(c->gear,c->ers_mode,*mode,applied);
+            if(modelling)model.command(applied);
         }else {
             layers.clear(id);
             if(!mode || blocked)feedback.interrupt();
@@ -679,7 +739,7 @@ void frame(double dt, void*) {
             ers::name(layers.status(id)),gate?gate:"eligible");
         if(tracing){
             trace_sample(s,*c,*seq,control,accelerating,mode,strategy,prior_scale,prior_floor,run_s,
-                         gate?gate:"eligible",step,pre_feedback_w,assist_now);
+                         gate?gate:"eligible",step,pre_feedback_w,assist_now,factor);
             traced=true;
         }
         if(!log_now)continue;
@@ -721,7 +781,7 @@ void frame(double dt, void*) {
             id,int(player),int(ai),c->lap,sample.pos,c->ers_mode,c->ers_store,c->ers_capacity,
             c->ers_deploy,c->ers_harvest_k,c->ers_harvest_h,c->ers_max_deploy,c->speed,c->throttle,c->brake,
             mode?ers::name(*mode):"native",100.*setpoints.finish,source,strategy?strategy->scale:1.,
-            ers::name(layers.status(id)),layers.applied_scale(id),gate?gate:"eligible",ers::name(d.reason),layers.applied_floor(id),
+            ers::name(layers.status(id)),layers.applied_scale(id),gate?gate:"eligible",gate?gate:ers::name(layers.status(id)),layers.applied_floor(id),
             c->ers_mode>=0 && c->ers_mode<4 ? learners[id].road_modes[c->ers_mode].count : 0u,
             strategy?strategy->budget_source:"none",run_s,feedback.tail_s,feedback.blocked_s,100.*voters[id].ready/ers::road_cells,
             ers::name(ai_state.intent),tactics[id].ahead_ms,tactics[id].behind_ms,100.*tactics[id].recent_gain,forecast_fields);
@@ -730,7 +790,7 @@ void frame(double dt, void*) {
 }
 }
 SWOFTY_ON_LOAD {
-    swofty::log("[adaptive-ers] v0.14.0 ERS Strategy");
+    swofty::log("[adaptive-ers] v0.15.0 ERS Strategy");
     lifecycle_ready=true;
     auto subscribe=[](const char* event,SwoftyEventFn callback){
         if(swofty::events::subscribe(event,callback)!=swofty::events::Result::ok){

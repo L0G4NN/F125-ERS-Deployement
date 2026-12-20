@@ -1,5 +1,15 @@
 # Adaptive ERS 2026 release history
 
+## 0.15.0
+
+Windows offline preview. Install a single package. Keep a copy of the previous build for matched comparisons.
+
+- Cars still running after the first chequered flag retain control until their own finish, subject to normal safety and session checks.
+- Recognise a continuous qualifying start when lap distance wraps before the game increments the lap counter. Keep genuine rewind handling.
+- Estimate delivered power separately by car, native mode, speed and gear. Repeated low delivery can move some demand earlier on the same straight. Existing reserve limits, harvesting and native Overtake stay in place.
+- Trace the full-setting estimate, sample count, weak sections, pacing factor and calibrated energy sections. Car summaries now explain the actual gate or gear layer.
+- No live pace gain has been verified. Test with **Record controller-rate ERS trace** enabled. See the README for comparisons.
+
 ## 0.14.0
 
 Windows · Offline single-player · Install either the standalone .swoftyaddon or the equivalent ZIP in Swofty Launcher.

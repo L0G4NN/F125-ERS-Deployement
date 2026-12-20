@@ -99,6 +99,12 @@ class Sections {
 public:
     unsigned ready{};
     std::optional<double> power_error_w,net_error_j;
+    unsigned calibrated(int mode,bool control) const {
+        const auto k=channel(mode,control);
+        if(k==mixed)return 0;
+        return unsigned(std::count_if(means[k].begin(),means[k].end(),
+            [](const Mean& m){return m.count>=minimum_forecast_laps;}));
+    }
     unsigned visits(unsigned i) const {return counts[i];}
     void interrupt(){
         previous.reset();collecting=false;

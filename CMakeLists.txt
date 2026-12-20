@@ -15,6 +15,7 @@ function(add_ers_test name)
 endfunction()
 
 add_ers_test(diagnostics_tests tests/test_diagnostics.cpp)
+add_ers_test(delivery_tests tests/test_delivery.cpp)
 add_ers_test(controller_tests tests/test.cpp)
 add_ers_test(adaptive_tests tests/test_adaptive.cpp)
 add_ers_test(ai_race_tests tests/test_ai_race.cpp)

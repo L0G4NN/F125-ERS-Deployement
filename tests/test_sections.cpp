@@ -33,6 +33,7 @@ int main(){
         sample(a,lap+1,0);
     }
     assert(a.ready==128);
+    assert(a.calibrated(1,false)==128 && !a.calibrated(1,true));
     assert(!a.finish(1,true,.5,3e6,4e6) && !a.finish(3,false,.5,3e6,4e6));
     assert(a.finish(1,false,.5,3e6,4e6).value()==3064000);
     sample(a,4,1,true,false,1,90000);
@@ -51,6 +52,7 @@ int main(){
         sample(a,lap,127,true,true);
         sample(a,lap+1,0,true,true,2);
     }
+    assert(a.calibrated(1,true)==0);
     assert(a.ready==1 && !a.finish(1,true,127./128,3e6,4e6));
     assert(!a.finish(1,false,127./128,3e6,4e6));
     a.discard(circuit);

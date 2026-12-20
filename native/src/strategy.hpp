@@ -152,6 +152,7 @@ struct StrategyInput {
     bool on_straight{};
     std::optional<double> trajectory{};
     bool press_straight{};
+    double delivery_factor{1.};
 };
 
 struct StrategyPlan {
@@ -224,10 +225,12 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         // Keep battle demand inside the normal trajectory, straight and response caps.
         if(in.press_straight && accelerating_straight && in.mode==StrategyMode::race)
             demand=std::min(1.,demand*1.20);
-        double request=paced_request(demand,plan.soc-plan.trajectory);
+        const double factor=accelerating_straight && plan.soc>plan.trajectory &&
+            in.delivery_factor>=1 && in.delivery_factor<=1.15 ? in.delivery_factor : 1.;
+        double request=paced_request(demand*factor,plan.soc-plan.trajectory);
         if(plan.straight){
             // Recalculate from current store every poll. No future harvest funds a lift.
-            const double limit=available/(plan.straight->horizon_s*in.native_max_deploy_w);
+            const double limit=factor*available/(plan.straight->horizon_s*in.native_max_deploy_w);
             request=std::min(request,limit);
         }
         return request;

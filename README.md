@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**[Download v0.14.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.14.0-preview/Adaptive-ERS-2026-0.14.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.14.0-preview/Adaptive-ERS-2026-0.14.0-preview.zip) · [Changelog](CHANGELOG.md)
+**[Download v0.15.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.15.0-preview/Adaptive-ERS-2026-0.15.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.15.0-preview/Adaptive-ERS-2026-0.15.0-preview.zip) · [Changelog](CHANGELOG.md)
 
 Adaptive ERS manages battery use for the player and AI in F1 25 offline races, sprints and qualifying with 2026 cars. The game controls actual power delivery and recovery.
 
@@ -17,6 +17,16 @@ If the strategy row appears but left/right does nothing, check the game build ag
 - **Straight-line assist (experimental)** is enabled by default for both the player and included AI. Supported gear settings can now rise above stock. Switch this off to retain the reduction-only controller.
 - A native Overtake interval can contribute to learning the circuit. A pause releases active changes and discards the incomplete lap while preserving completed history on a continuous timeline.
 - Search `loader.log` for `[adaptive-ers-clip]` to find sustained recovery under power. Compare matching laps with the [trace tool](tools/compare_traces.py).
+
+## Power response in 0.15
+
+Keep **Learn observed lap energy**, **Apply ERS strategies** and **Straight-line assist** enabled to try the new pacing. The same rules apply independently to the player and included AI. The first chequered flag no longer ends assist for a driver who is still running. A continuous qualifying start can open a timed lap even when the game keeps the same lap number.
+
+The addon measures output after verified settings in Medium and Hotlap. It can increase earlier demand by up to 15% on a known straight when the car has surplus charge, responds well now and repeatedly fails to deploy farther ahead. A full request remains full. The game determines delivered power. This change cannot force 350 kW, guarantee a target SOC, or turn on harvesting.
+
+With tracing enabled, compare `expected_full_w` (estimated full-setting response) with `prior_nominal_w` (previous verified setting times maximum) and `deploy_w` (measurement). A missing estimate means insufficient evidence. `response_samples` counts prior observations up to 32, `weak_cells` counts repeated low-output sections, and `pacing_factor` shows the requested pacing change. `energy_cells` counts calibrated sections in this native mode and control state. `coverage_pct` includes mixed-mode geometry.
+
+For a matched test, keep the circuit, weather, native mode, setup, fuel and tyres fixed. Record separate logs with strategies disabled, then strategies on with assist off, then both on. Use four consecutive flying laps per run where possible. Keep Boost off or mark its timing. Repeat for one AI car using Trace vehicle ID. Compare measured energy, speed at fixed distances and braking SOC. The new model needs consecutive passes without flashbacks.
 
 ## Driver controls
 
