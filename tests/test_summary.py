@@ -72,6 +72,50 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(row["start_deploy_left_j"], 400000)
             self.assertEqual(row["end_harvest_left_j"], 120000)
 
+    def test_straight_forecast_neutral_harvest_and_delivery(self):
+        lines = [sample(0, deploy_w=200000, run_s=4, effective_s=0, elapsed_s=0, tactical_target_pct=25),
+                 sample(1, deploy_w=120000, harvest_k_w=10000, horizon_s=4, run_s=3.8, effective_s=2.85, usable_j=1200000),
+                 *(sample(i, neutral_s=(i - 1) / 10) for i in range(2, 7)),
+                 sample(7, harvest_k_w=40000), sample(8, throttle=.94),
+                 sample(9, elapsed_s=.9, tactical_target_pct=28), sample(10, brake=.3)]
+        straight, lap = summaries(lines)
+        self.assertAlmostEqual(straight["duration_s"], 1)
+        self.assertEqual(straight["forecast_at_m"], 109)
+        self.assertAlmostEqual(straight["forecast_cut_s"], 2.95)
+        self.assertEqual(straight["forecast_usable_kj"], 1200)
+        self.assertAlmostEqual(straight["neutral_start_s"], .2)
+        self.assertEqual(straight["neutral_start_m"], 118)
+        self.assertAlmostEqual(straight["geometric_remaining_s"], 3.8)
+        self.assertAlmostEqual(straight["effective_remaining_s"], 2.85)
+        self.assertAlmostEqual(straight["effective_window_pct"], 75)
+        self.assertAlmostEqual(straight["entry_controller_elapsed_s"], 0)
+        self.assertAlmostEqual(straight["last_controller_elapsed_s"], .9)
+        self.assertAlmostEqual(straight["peak_controller_neutral_s"], .5)
+        self.assertEqual(straight["entry_tactical_target_pct"], 25)
+        self.assertEqual(straight["last_tactical_target_pct"], 28)
+        self.assertAlmostEqual(straight["full_throttle_neutral_s"], .6)
+        self.assertAlmostEqual(straight["sustained_neutral_s"], .5)
+        self.assertAlmostEqual(straight["longest_neutral_run_s"], .5)
+        self.assertAlmostEqual(straight["full_throttle_harvest_s"], .2)
+        self.assertAlmostEqual(straight["useful_delivery_s"], .2)
+        self.assertAlmostEqual(straight["useful_delivery_kj"], 32)
+        self.assertAlmostEqual(straight["first_delivery_kw"], 200)
+        self.assertAlmostEqual(straight["peak_delivery_kw"], 200)
+        self.assertAlmostEqual(straight["last_delivery_kw"], 120)
+        self.assertIsNone(lap["effective_remaining_s"])
+
+    def test_missing_effective_forecast_is_unknown(self):
+        for fields in (dict(horizon_s=3, run_s=2), dict(run_s=3, effective_s=0),
+                       dict(run_s=3, effective_s="nan")):
+            with self.subTest(fields=fields):
+                straight, _ = summaries([sample(0, **fields), sample(1)])
+                self.assertEqual(straight["geometric_remaining_s"], 3)
+                self.assertIsNone(straight["effective_remaining_s"])
+                self.assertIsNone(straight["effective_window_pct"])
+                self.assertIsNone(straight["peak_controller_neutral_s"])
+                self.assertEqual(straight["useful_delivery_s"], 0)
+                self.assertIsNone(straight["first_delivery_kw"])
+
     def test_recovery_with_speed_loss(self):
         for change, expected in (({}, 1), ({"brake": .5}, 0), ({"throttle": .8}, 0),
                                  ({"gear": 7}, 0), ({"harvest_k_w": 0}, 0)):

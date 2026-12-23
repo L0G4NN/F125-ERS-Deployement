@@ -1,6 +1,7 @@
 #pragma once
 #include "straight_plan.hpp"
 #include <numeric>
+#include <limits>
 
 namespace ers {
 enum class StrategyMode { charge, race, qualify };
@@ -41,7 +42,10 @@ inline std::optional<SocSetpoints> strategy_setpoints(StrategyMode mode, SocSetp
     return base;
 }
 
-enum class AiIntent { none, charge, race, push, attack, defend, final_push };
+enum class AiIntent {
+    none, charge, race, push, attack, defend, final_push,
+    prepare_attack, prepare_defend, recover, penultimate_push, safety_charge
+};
 
 inline const char* name(AiIntent intent) {
     switch(intent) {
@@ -51,6 +55,11 @@ inline const char* name(AiIntent intent) {
         case AiIntent::attack: return "Attack";
         case AiIntent::defend: return "Defend";
         case AiIntent::final_push: return "FinalPush";
+        case AiIntent::prepare_attack: return "PrepareAttack";
+        case AiIntent::prepare_defend: return "PrepareDefend";
+        case AiIntent::recover: return "Recover";
+        case AiIntent::penultimate_push: return "PenultimatePush";
+        case AiIntent::safety_charge: return "SafetyCharge";
         default: return "none";
     }
 }
@@ -59,17 +68,38 @@ struct AiRaceContext {
     int ahead_ms{-1}, behind_ms{-1};
     bool final_lap{};
     double recent_gain{}; // Mean SOC change per complete lap. Zero if unavailable.
+    bool penultimate{}, safety_car{};
+    double step_s{.1};
+    bool player{};
 };
 
 struct AiStrategyState {
     AiIntent intent{};
+    double seconds{}; // Recovery time or a short gap telemetry interruption.
+
     bool pressing() const {
-        return intent==AiIntent::push || intent==AiIntent::attack || intent==AiIntent::defend;
+        return intent==AiIntent::push || intent==AiIntent::attack || intent==AiIntent::defend ||
+               intent==AiIntent::penultimate_push;
     }
+
     SocSetpoints targets(SocSetpoints base) const {
-        if(pressing())base.finish=std::midpoint(base.minimum,
-            std::clamp(base.finish,base.minimum,base.maximum));
+        const double goal=std::clamp(base.finish,base.minimum,base.maximum);
+        if(intent==AiIntent::penultimate_push)base.finish=std::lerp(goal,base.minimum,.55);
+        else if(pressing())base.finish=std::midpoint(base.minimum,goal);
         return base;
+    }
+
+    double soft_target(SocSetpoints base) const {
+        const double goal=std::clamp(base.finish,base.minimum,base.maximum);
+        switch(intent) {
+            case AiIntent::charge:
+            case AiIntent::safety_charge: return base.maximum;
+            case AiIntent::prepare_attack:
+            case AiIntent::prepare_defend: return std::min(base.maximum,goal+.20);
+            case AiIntent::recover: return std::min(base.maximum,goal+.15);
+            case AiIntent::final_push: return std::min(goal,base.minimum+.025);
+            default: return std::clamp(targets(base).finish,base.minimum,base.maximum);
+        }
     }
 };
 
@@ -96,32 +126,67 @@ inline std::optional<StrategyMode> ai_strategy(AiStrategyState& state, StrategyS
         return {};
     }
     const auto [low,high,goal]=*race;
-    // Leave a small recovery band even when the finish target equals the minimum.
-    const double resume=std::min(high,context.final_lap || goal==low ? low+.05 : goal);
-    if(soc<=low || (state.intent==AiIntent::charge && soc<resume)){
-        state.intent=AiIntent::charge;
-        return StrategyMode::charge;
-    }
-    if(context.final_lap){
-        state.intent=AiIntent::final_push;
-        return StrategyMode::qualify;
+    const auto select=[&](AiIntent intent,StrategyMode mode=StrategyMode::race){
+        state={intent};
+        return mode;
+    };
+    if(context.safety_car)return select(AiIntent::safety_charge,StrategyMode::charge);
+    const double band=context.penultimate ? AiStrategyState{AiIntent::penultimate_push}.targets(base).finish : goal;
+    const double resume=std::min(high,context.final_lap || band==low ? low+.05 : band);
+    if(soc<=low || (state.intent==AiIntent::charge && soc<resume))
+        return select(AiIntent::charge,StrategyMode::charge);
+    if(context.final_lap)return select(AiIntent::final_push,StrategyMode::qualify);
+    if(context.penultimate)return select(AiIntent::penultimate_push);
+
+    const double step=0<context.step_s && context.step_s<=.25 ? context.step_s : .1;
+    if(state.intent==AiIntent::recover){
+        state.seconds+=step;
+        if(state.seconds<2. || (state.seconds<8. && soc<state.soft_target(base)-.025))
+            return StrategyMode::race;
+        state={};
     }
 
-    // Spend the extra margin only while the car can afford it. Separate entry
-    // and exit thresholds avoid resetting the trajectory at each noisy sample.
-    const double surplus=soc-goal+1e-9; // Include exact percentage thresholds after subtraction.
+    const auto closest=[&](AiIntent ahead,AiIntent behind,int enter,int leave){
+        const bool a=context.ahead_ms>0 && context.ahead_ms<=(state.intent==ahead ? leave : enter);
+        const bool b=context.behind_ms>0 && context.behind_ms<=(state.intent==behind ? leave : enter);
+        if(!a)return b ? behind : AiIntent::none;
+        if(!b)return ahead;
+        // Keep the current direction until the other gap is meaningfully smaller.
+        const int difference=context.ahead_ms-context.behind_ms;
+        if(state.intent==ahead && difference<=150)return ahead;
+        if(state.intent==behind && difference>=-150)return behind;
+        return difference>0 ? behind : ahead;
+    };
+    const auto current_gap=[&]{
+        return state.intent==AiIntent::attack || state.intent==AiIntent::prepare_attack
+            ? context.ahead_ms : context.behind_ms;
+    };
+
     const bool battle=state.intent==AiIntent::attack || state.intent==AiIntent::defend;
-    const auto close=[&](int ms){return ms>0 && ms<=(battle ? 1300 : 1000);};
-    const bool attack=close(context.ahead_ms), defend=close(context.behind_ms);
-    if(surplus>=(battle ? .03 : .10) && (attack || defend)){
-        state.intent=defend && (!attack || context.behind_ms<context.ahead_ms)
-            ? AiIntent::defend : AiIntent::attack;
-    }else{
-        const double enter=context.recent_gain>=.02 ? .20 : .30;
-        const double threshold=state.intent==AiIntent::push ? .12 : enter;
-        state.intent=surplus>=threshold ? AiIntent::push : AiIntent::race;
+    const double battle_target=AiStrategyState{AiIntent::attack}.targets(base).finish;
+    const double battle_threshold=std::min(high,context.player ?
+        battle_target+(battle ? .02 : .10) : goal+(battle ? .03 : .10));
+    const auto opponent=closest(AiIntent::attack,AiIntent::defend,1000,1300);
+    if(soc+1e-9>=battle_threshold && opponent!=AiIntent::none)return select(opponent);
+    if(battle){
+        if(soc+1e-9<battle_threshold || current_gap()>0)return select(AiIntent::recover);
+        state.seconds+=step;
+        if(state.seconds<.7)return StrategyMode::race;
+        state={};
     }
-    return StrategyMode::race;
+
+    const auto approach=closest(AiIntent::prepare_attack,AiIntent::prepare_defend,1500,1700);
+    if(approach!=AiIntent::none)return select(approach);
+    const bool preparing=state.intent==AiIntent::prepare_attack || state.intent==AiIntent::prepare_defend;
+    if(preparing && current_gap()<=0){
+        state.seconds+=step;
+        if(state.seconds<.7)return StrategyMode::race;
+    }
+
+    // Lower the surplus threshold only after multiple complete laps of rising SOC.
+    const double enter=(context.player ? .20 : .30)-(context.recent_gain>=.02 ? .10 : 0.);
+    const double threshold=state.intent==AiIntent::push ? (context.player ? .05 : .12) : enter;
+    return select(soc-goal+1e-9>=threshold ? AiIntent::push : AiIntent::race);
 }
 
 // Anchor on the first usable sample, including a mid-lap strategy change.
@@ -153,7 +218,60 @@ struct StrategyInput {
     std::optional<double> trajectory{};
     bool press_straight{};
     double delivery_factor{1.};
+    double geometric_s{}, soft_goal{}, recent_gain{};
+    double deploy_left_j{std::numeric_limits<double>::infinity()};
+    double expected_w{std::numeric_limits<double>::quiet_NaN()};
+    int gear{};
 };
+
+// The first clean run has no response map. Bias early acceleration modestly
+// until the car has actually demonstrated a shorter delivery window.
+inline double window_factor(const StrategyInput& in,double run_s,double learned) {
+    const auto points=strategy_setpoints(in.mode,in.setpoints);
+    if(!points || in.mode==StrategyMode::charge || !in.on_straight || in.throttle<.95 ||
+       in.brake>.02 || !(run_s>0 && std::isfinite(run_s)) || !(in.capacity_j>0) ||
+       !(in.deploy_left_j>.5*in.native_max_deploy_w && std::isfinite(in.deploy_left_j)))return 1.;
+    const bool qualifying=in.mode==StrategyMode::qualify;
+    const double soc=in.store_j/in.capacity_j;
+    if(!(soc>points->finish+.05) || (!qualifying &&
+        (soc<in.trajectory.value_or(0.)-.02 || soc<in.soft_goal)))return 1.;
+    // Avoid amplifying a taper or dividing by close-to-zero measured power.
+    if(!(in.native_deploy_w>=10000) || in.gear<3 || in.gear>8)return 1.;
+    const double limit=qualifying ? 2.25 : 1.75;
+    const double observed=learned>=1 && std::isfinite(learned) ? std::min(limit,learned) : 1.;
+    if(in.gear>6 || in.speed_mps>78 || run_s<3. || in.expected_w<10000)return observed;
+    const double opening=qualifying ? 1.25 : in.press_straight ? 1.20 : 1.10;
+    return std::max(observed,opening);
+}
+
+// Soft requests, interpolated across speed bands. No speed forces a cut.
+// Only lift an existing plan where the throttle, battery and response permit.
+inline double exit_request(const StrategyInput& in,double soc,double finish) {
+    if(!in.on_straight || in.throttle<.95 || in.brake>.02 || in.gear<3 || in.gear>8 ||
+       in.mode==StrategyMode::charge || !(soc>finish+.05) || !(in.speed_mps>0) ||
+       !(in.deploy_left_j>.5*in.native_max_deploy_w && std::isfinite(in.deploy_left_j)) ||
+       !(in.native_deploy_w>=10000) || in.expected_w<10000)return 0.;
+    const double kmh=in.speed_mps*3.6;
+    const bool qualify=in.mode==StrategyMode::qualify;
+    if(!qualify && (soc<in.soft_goal || soc<in.trajectory.value_or(0.)-.02))return 0.;
+    const bool attack=in.press_straight || qualify;
+    const double surplus=std::clamp((soc-finish-.05)/.25,0.,1.);
+    // The excess charge shapes the request within each band. The maximum
+    // remains the car's native limit, including cars rated below 350 kW.
+    const auto target=[&](double normal,double push,double range){
+        return (attack ? push : normal)+surplus*range;
+    };
+    const double low=target(100,150,75), mid=target(175,250,75);
+    const double peak=target(200,300,attack ? 50 : 75);
+    const double fast=attack ? 350 : 100+surplus*100;
+    const double kw=kmh<100 ? low*std::clamp((kmh-75)/25.,0.,1.) :
+        kmh<160 ? std::lerp(low,mid,(kmh-100)/60.) :
+        kmh<220 ? std::lerp(mid,peak,(kmh-160)/60.) :
+        kmh<280 ? peak : std::lerp(peak,fast,std::min(1.,(kmh-280)/30.));
+    const double effective=in.expected_w>0 ? std::clamp(in.expected_w,
+        .85*in.native_max_deploy_w,in.native_max_deploy_w) : in.native_max_deploy_w;
+    return std::min(1.,kw*1000./effective)*std::min(1.,2.*surplus);
+}
 
 struct StrategyPlan {
     SocSetpoints setpoints;
@@ -213,6 +331,8 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
     plan.trajectory=in.trajectory.value_or(plan.soc);
     if(!(plan.trajectory>=0 && plan.trajectory<=1))return {};
     const double above_finish=surplus(finish);
+    const double factor=accelerating_straight && in.delivery_factor>=1. &&
+        in.delivery_factor<=(in.mode==StrategyMode::qualify ? 2.25 : 1.75) ? in.delivery_factor : 1.;
     const auto pace=[&](double demand,double reserve) {
         if(in.throttle<0.90 || in.brake>0.02)return demand;
         const double available=surplus(reserve);
@@ -225,12 +345,24 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         // Keep battle demand inside the normal trajectory, straight and response caps.
         if(in.press_straight && accelerating_straight && in.mode==StrategyMode::race)
             demand=std::min(1.,demand*1.20);
-        const double factor=accelerating_straight && plan.soc>plan.trajectory &&
-            in.delivery_factor>=1 && in.delivery_factor<=1.15 ? in.delivery_factor : 1.;
         double request=paced_request(demand*factor,plan.soc-plan.trajectory);
+        if(in.mode==StrategyMode::race){
+            // A two-lap trend trims repeated deficits, but never funds a request
+            // with hypothetical recovery. Track a soft preparation target.
+            const double trend=std::isfinite(in.recent_gain) ? std::clamp(in.recent_gain,-.05,.05) : 0.;
+            const double saving=std::clamp(in.soft_goal-plan.soc,0.,.20);
+            request*=std::clamp(1.+2.*trend-1.5*saving,.60,1.10);
+        }
+        if(in.gear>0 && demand>0 && request<1.){
+            const double lift=exit_request(in,plan.soc,finish);
+            // Retain the weighted lap allocation. Bring forward a bounded
+            // amount from the same straight, even on its first acceleration.
+            request=std::max(request,std::min(lift,request+.20));
+        }
+        request=std::min(1.,request);
         if(plan.straight){
             // Recalculate from current store every poll. No future harvest funds a lift.
-            const double limit=factor*available/(plan.straight->horizon_s*in.native_max_deploy_w);
+            const double limit=available/(plan.straight->horizon_s*in.native_max_deploy_w);
             request=std::min(request,limit);
         }
         return request;
@@ -266,6 +398,10 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
         if(plan.straight && (!std::isfinite(plan.straight->length_m) ||
            !std::isfinite(plan.straight->remaining_m) || !std::isfinite(plan.straight->horizon_s) ||
            plan.straight->horizon_s<=0))plan.straight.reset();
+        // The private distance/speed estimate can be much longer than the
+        // measured run while accelerating. Use the same window at both caps.
+        if(plan.straight && in.geometric_s>0 && std::isfinite(in.geometric_s))
+            plan.straight->horizon_s=std::min(plan.straight->horizon_s,in.geometric_s);
         if(plan.straight && !plan.allocation) {
             auto& straight=*plan.straight;
             // A 1/16-lap bin can contain both a straight and heavy braking. Zero net
@@ -276,14 +412,15 @@ inline std::optional<StrategyPlan> plan_strategy(const StrategyInput& in,
             using_stock_budget=!use_share;
             plan.budget_source=road->count<minimum_forecast_laps ? "provisional_geometry" :
                                use_share && plan.map ? "geometry_floor" : "straight_budget";
-            if(use_share){
-                straight.budget_j=share;
-                const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
-                straight.target_w=std::min(in.native_max_deploy_w*band,share/straight.horizon_s);
-            }
+            if(use_share)straight.budget_j=share;
+            // Both budgets must use the updated duration, including stock
+            // estimates created before the measured horizon was available.
+            const double band=std::clamp((plan.soc-minimum)/(maximum-minimum),0.,1.);
+            straight.target_w=std::min(in.native_max_deploy_w*band,straight.budget_j/straight.horizon_s);
         }
     }
 
+    if(plan.straight)plan.straight->horizon_s/=factor;
     if(priorities && plan.allocation){
         const auto& a=*plan.allocation;
         plan.budget_source="weighted_lap";

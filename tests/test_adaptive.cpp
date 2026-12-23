@@ -70,4 +70,47 @@ int main(){
     in.mode=StrategyMode::charge;
     in.store_j=3900000;
     assert(step(30)==1);
+
+    // Vegas T12. Hold the observed telemetry fixed to isolate request timing.
+    StrategyInput vegas{StrategyMode::qualify,{},3295.8/6200.2,6200.2,41.,2443600.,4e6,
+                        171625.,350000.,.984,0.,.1,true,.30};
+    vegas.gear=3;
+    vegas.deploy_left_j=8828341.;
+    vegas.geometric_s=18.99;
+    auto watts=[&](double learned){
+        vegas.delivery_factor=window_factor(vegas,vegas.geometric_s,learned);
+        auto result=plan_strategy(vegas).value();
+        Response controller;
+        controller.adjust(result,vegas,vegas.gear,3,0.,vegas.geometric_s/vegas.delivery_factor);
+        return result.scale*vegas.native_max_deploy_w;
+    };
+    const auto first=watts(1.);
+    assert(first>147000 && first<149000);
+    assert(watts(1.3)>first);
+    assert(watts(18.99/8.8)>254000 && watts(18.99/8.8)<256000);
+    vegas.mode=StrategyMode::race;
+    vegas.store_j=2.2e6;
+    assert(watts(2.25)<111000 && watts(2.25)>110000);
+    vegas.soft_goal=.60;
+    assert(watts(2.25)<64000); // Prepare without borrowing from future harvest.
+    vegas.soft_goal=.25;
+    vegas.deploy_left_j=0.;
+    assert(watts(2.)==0.);
+    vegas.deploy_left_j=6.e6;
+    vegas.store_j=1.e6;
+    assert(watts(2.)==0.);
+    vegas.store_j=2.2e6;
+    vegas.on_straight=false;
+    assert(window_factor(vegas,18.99,2.)==1.);
+    vegas.on_straight=true;
+    vegas.native_deploy_w=0.;
+    assert(window_factor(vegas,18.99,2.)==1. && exit_request(vegas,.55,.25)==0.);
+    vegas.native_deploy_w=120000;
+    vegas.speed_mps=60.;
+    vegas.gear=5;
+    const auto cruise=exit_request(vegas,.55,.25);
+    vegas.press_straight=true;
+    assert(cruise>0 && exit_request(vegas,.55,.25)>cruise);
+    vegas.gear=2;
+    assert(exit_request(vegas,.55,.25)==0.);
 }

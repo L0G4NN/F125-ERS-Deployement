@@ -8,61 +8,155 @@ int main(){
     assert(!flying_start(2,2,.99,.01,5000,75,.1));
     assert(!flying_start(2,2,.999,.001,5000,75,.4));
 
-    DeliveryMap car;
     Circuit circuit;
-    for(int j=0;j<2;++j)
-        for(int i=0;i<21;++i)circuit.change(i,i==20?0:80,true);
-    DeliverySample s{0,3,7,StrategyMode::qualify,0,84,.1,0,350000,1,0,.6,5e6};
-    auto pass=[&](int lap,double cell=1.){
+    for(int pass=0;pass<2;++pass)
+        for(int i=0;i<=22;++i)circuit.change(i,i<22 ? 80 : 0,true);
+
+    DeliveryMap car;
+    constexpr double length=5000.;
+    constexpr double maximum=350000.;
+    auto sample=[](int lap,int raw,StrategyMode mode){
+        return DeliverySample{lap,raw,6,mode,.01,80,.1,maximum,maximum,1,0,.6,5e6};
+    };
+    auto trace=[&](DeliverySample s,double setting){
+        s.run_s=circuit.horizon(s.position,length,s.speed,{});
+        car.observe(s);
+        car.command(setting);
+        return car.factor(circuit,length,s.run_s);
+    };
+    enum class Ending { neutral, recovery, delivering, shift };
+    auto pass=[&](DeliverySample s,Ending ending,double setting=1.){
         car.interrupt();
-        s.lap=lap;
-        for(int i=0;i<16;++i){
-            s.position=(15.+.2*i)/128.;
-            car.observe(s);
-            car.command(cell);
+        s.power*=setting<=1 && setting>=0 ? setting : 1.;
+        for(int i=0;i<99;++i){
+            s.position=.01+i*s.speed*s.step/length;
+            auto current=s;
+            if(i>=15 && ending!=Ending::delivering)current.power=0;
+            if(i>=15 && ending==Ending::recovery)current.harvest_w=20000;
+            if(ending==Ending::shift){
+                current.gear=i%12<6 ? 6 : 7;
+                current.power=i%6==0 ? 0 : s.power;
+            }
+            trace(current,setting);
         }
     };
-    // A single pass, a repeated observation or an unverified setting is insufficient.
-    pass(0);pass(0);
-    assert(car.weak_cells(3)==0 && car.samples>3 && car.expected_w==0);
-    pass(1,.8);
-    assert(car.weak_cells(3)==0);
-    pass(1);
-    assert(car.weak_cells(3)==3 && car.weak_cells(1)==0);
-    s.gear=5;s.speed=58;s.power=280000;s.lap=2;
-    auto exit_sample=[&](int n){
-        s.position=(10.+.1*n)/128.;
-        car.observe(s);car.command(1.);
-        return car.factor(circuit,5000,circuit.horizon(s.position,5000,s.speed,{}));
+    auto exit=[&](DeliverySample s){
+        car.interrupt();
+        s.gear=4;
+        s.speed=41.;
+        double factor=1.;
+        for(int i=0;i<5;++i){
+            s.position=.01+i*s.speed*s.step/length;
+            factor=trace(s,1.);
+        }
+        return factor;
     };
-    assert(exit_sample(0)==1 && std::isnan(car.expected_w));
-    for(int i=1;i<=3;++i)assert(exit_sample(i)==1);
-    const double factor=exit_sample(4);
-    assert(factor>1 && factor<=1.15 && car.expected_w==280000);
-    StrategyInput in{StrategyMode::race,{},.1,5000,58,1600000,4e6,100000,350000,1,0,.1,true,.36};
-    const double before=plan_strategy(in)->scale;
-    in.delivery_factor=factor;
-    assert(plan_strategy(in)->scale>before && plan_strategy(in)->scale<=before*1.15+1e-8);
-    in.store_j=1e6;
-    assert(plan_strategy(in)->scale==0);
-    in.mode=StrategyMode::charge;
-    assert(plan_strategy(in)->scale==0);
-    s.raw=1;
-    assert(exit_sample(5)==1 && !car.samples);
-    s.raw=3;s.lap=4;
-    assert(exit_sample(6)==1); // old weak-cell evidence expired
-    s.gear=7;s.speed=84;
-    pass(4);assert(!car.weak_cells(3)); // successful delivery invalidates suppression
-    for(int invalid=0;invalid<7;++invalid){
-        car={};s={0,3,7,StrategyMode::race,0,84,.1,0,350000,1,0,.6,5e6};
-        if(invalid==0)s.left=0;
-        if(invalid==1)s.left=DeliveryMap::unknown;
-        if(invalid==2)s.raw=2;
-        if(invalid==3)s.strategy=StrategyMode::charge;
-        if(invalid==4)s.brake=.1;
-        if(invalid==5)s.surplus=.04;
-        if(invalid==6)s.throttle=.8;
-        pass(1);pass(2);
-        assert(!car.samples && !car.weak_cells(3));
+
+    for(auto mode:{StrategyMode::race,StrategyMode::qualify}){
+        car.reset();
+        const auto first=sample(0,3,mode);
+        const auto next=sample(1,3,mode);
+        pass(first,Ending::neutral,.6); // Verified partial setting.
+        assert(car.neutral_s>7. && car.weak_cells(3)==0);
+        const auto provisional=exit(next);
+        assert(provisional>1.20 && provisional<=1.30);
+        assert(car.effective_s>0. && car.elapsed_s>.3);
+        assert(std::isnan(car.expected_w)); // A new gear/speed bin can still use the cut.
+        pass(next,Ending::neutral);
+        assert(car.weak_cells(3)>0 && car.weak_cells(1)==0);
+        const auto repeated=exit(sample(2,3,mode));
+        const double cap=mode==StrategyMode::race ? 1.75 : 2.25;
+        assert(repeated>cap-.05 && repeated<=cap+1e-9);
+        assert(exit(sample(2,1,mode))==1.);
+        assert(exit(sample(2,3,mode==StrategyMode::race ? StrategyMode::qualify : StrategyMode::race))==1.);
+        assert(exit(sample(4,3,mode))==1.); // Stale clipping never feeds the plan.
     }
+
+    car.reset();
+    auto s=sample(0,1,StrategyMode::race);
+    pass(s,Ending::neutral);
+    auto later=sample(1,1,StrategyMode::race);
+    double early_expected=0.,late_expected=maximum;
+    for(int i=0;i<25;++i){
+        later.position=.01+i*later.speed*later.step/length;
+        later.power=i<15 ? maximum : 0.;
+        trace(later,1.);
+        if(i==0)early_expected=car.expected_w;
+        if(i==24)late_expected=car.expected_w;
+    }
+    assert(early_expected==maximum && late_expected==0.);
+    car.interrupt();
+    later=sample(2,1,StrategyMode::race);
+    for(int i=0;i<5;++i){
+        later.position=.11+i*later.speed*later.step/length;
+        assert(trace(later,1.)==1.); // Throttle was reapplied late in this straight.
+    }
+
+    car.reset();
+    pass(s,Ending::recovery);
+    assert(car.neutral_s==0. && car.weak_cells(1)==0);
+    assert(exit(sample(1,1,StrategyMode::race))==1.);
+    pass(sample(2,1,StrategyMode::race),Ending::shift);
+    assert(car.neutral_s==0. && exit(sample(3,1,StrategyMode::race))==1.);
+
+    car.reset();
+    pass(s,Ending::neutral);
+    pass(sample(1,1,StrategyMode::race),Ending::neutral);
+    car.rewind(1,.04);
+    assert(car.weak_cells(1)==0);
+    assert(exit(sample(2,1,StrategyMode::race))>1.20); // The earlier lap is intact.
+    car.rewind(0,.03);
+    assert(exit(sample(1,1,StrategyMode::race))==1.);
+    assert(car.weak_cells(1)==0);
+
+    car.reset();
+    pass(s,Ending::neutral);
+    pass(sample(1,1,StrategyMode::race),Ending::neutral);
+    car.rewind(1,.14);
+    assert(car.weak_cells(1)>0); // Confirmed cells earlier on that lap survive.
+    car.rewind(0,.0);
+    // Before the rewind, the exact gear/speed/elapsed band learned full delivery.
+    s.position=.01;
+    for(int i=0;i<3;++i){
+        assert(trace(s,1.)==1.);
+        assert(car.samples==0 && std::isnan(car.expected_w));
+        s.position+=s.speed*s.step/length;
+    }
+
+    car.reset();
+    pass(s,Ending::neutral);
+    pass(sample(1,1,StrategyMode::race),Ending::delivering);
+    assert(exit(sample(2,1,StrategyMode::race))==1.); // New delivery supersedes old cuts.
+
+    car.reset();
+    auto invalid=sample(0,1,StrategyMode::race);
+    for(int i=0;i<8;++i){
+        invalid=sample(0,1,StrategyMode::race);
+        if(i==0)invalid.left=0.;
+        if(i==1)invalid.left=DeliveryMap::unknown;
+        if(i==2)invalid.raw=2;
+        if(i==3)invalid.strategy=StrategyMode::charge;
+        if(i==4)invalid.brake=.1;
+        if(i==5)invalid.surplus=0.;
+        if(i==6)invalid.throttle=.8;
+        if(i==7)invalid.harvest_w=DeliveryMap::unknown;
+        pass(invalid,Ending::neutral);
+        assert(car.samples==0 && car.weak_cells(1)==0);
+    }
+    pass(s,Ending::neutral,DeliveryMap::unknown);
+    assert(exit(sample(1,1,StrategyMode::race))==1.); // Unverified command.
+    pass(s,Ending::neutral,.01);
+    assert(exit(sample(1,1,StrategyMode::race))==1.); // Insufficient demand.
+
+    car.reset();
+    for(int i=0;i<50;++i){
+        auto point=s;
+        point.position=.05+i*.0016;
+        if(i>=15){
+            point.position+=.02; // Lost interval between deployment and neutral samples.
+            point.power=0.;
+        }
+        trace(point,1.);
+    }
+    assert(exit(sample(1,1,StrategyMode::race))==1.);
 }

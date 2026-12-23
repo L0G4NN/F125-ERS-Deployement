@@ -23,7 +23,11 @@ The optional arguments are car count (1–32, default 22) and laps (5–500, def
 - The player uses Race with native Hotlap. AI cars use native Medium with alternating gap inputs. Each vehicle learns sections and whole laps, contributes to shared geometry and runs strategy planning, response feedback and diagnostics. A unit gear cell with ideal readback stands in for game actuation.
 - The first timing-line crossing starts whole-lap learning. The tool checks that each car reaches full section coverage and uses weighted planning. The checksum consumes outputs to prevent unused work from being optimised away. Timing and memory values are excluded from the checksum.
 
-## Reference measurements
+## 0.16 workload
+
+The benchmark now includes private response learning, neutral-window prediction, tactical goals and the final energy cap. The deployment allowance is fixed at 6 MJ to exercise pacing without triggering an exhausted allowance. The three-lap response journal has a fixed limit of 2,048 intervals per vehicle. Power measurements are imposed, so this test cannot measure a lap-time gain.
+
+## Historical reference measurements
 
 Linux x86-64 test environment reporting Intel Xeon Platinum 8573C, GCC 14.2.0, flags above. Each column gives the median of three independent executions for 22 cars. The 70-lap run made 1,232,000 decisions across 56,000 grid polls, with 1,163,217 weighted allocations.
 

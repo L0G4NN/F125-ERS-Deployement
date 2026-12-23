@@ -45,7 +45,8 @@ struct Response {
         }
         if(mode!=in.mode || raw!=m || !full)holding=false;
         if(in.mode==StrategyMode::charge)return;
-        const double available=std::max(0.,plan.soc-plan.setpoints.finish)*in.capacity_j;
+        const double available=std::min(std::max(0.,plan.soc-plan.setpoints.finish)*in.capacity_j,
+                                        std::max(0.,in.deploy_left_j));
         // Overtake is outside our authority. Allow extra decay time on
         // re-entry until the high-output interval has ended.
         if(!full || power<maximum*.5)after_overtake=false;

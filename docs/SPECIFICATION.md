@@ -2,16 +2,27 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 3.0 |
-| Updated | 20 December 2026 |
+| Revision | 3.1 |
+| Updated | 23 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.15.0 preview |
+| Development preview | v0.16.0 preview |
 | Main baseline | v0.14.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Windows only, offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.16.0 Delivery windows and Race tactics
+
+This revision takes precedence over the historical descriptions below. See the [default tactics and validation procedure](../README.md#race-tactics-for-the-player-and-ai). No live performance improvement is assumed.
+
+- Treat a verified previous setting worth at least 10 kW as evidence only with matching driver, mode, strategy and stable gear. Require forward progress, at least 95% throttle, no more than 2% brake, more than three percentage points above the protected goal and over half a second of known deployment allowance. Index response by gear, 20 km/h speed band and elapsed acceleration time. Keep up to 2,048 intervals and three laps per car. Remove intervals after a rewind and retain earlier evidence. Shared geometry contains no power measurements.
+- Require at least 0.25 s of meaningful power and at least 0.5 s of neutral flow for a cut. Compare elapsed time and upcoming sections against the previous two laps on this straight. Renewed delivery supersedes a prior cut. Separate active recovery and neutral forecasts and take the shorter horizon without stacking the discounts.
+- Bias early positive delivery on eligible long runs by up to 10% in Race, 20% when pressing or 25% in Qualify. One pass can raise the timing multiplier to 1.30, two matching passes to 1.75 in Race or 2.25 in Qualify. Speed bands interpolate soft requests with current charge. Timing and energy limits still apply. An unknown allowance disables the extra exit bias. A verified exhausted allowance withholds further Race or Qualify requests. Neither the power limit nor braking recovery is written.
+- Player Race and included AI use per-car tactical decisions. Require valid adjacent gaps, a plausible physical separation and known lap totals for end-of-race decisions. Preparation and recovery adjust a soft target. A battle or the last two laps can release part of the base target while retaining the minimum. The last lap runs the Qualify planner. Charge takes priority when depleted.
+- In race sessions, a confirmed safety car or VSC permits only Charge reductions for Race and included AI. Suppress all learning until the restart. Other cautions and red flags restore stock behaviour. Retain native Overtake, pit, identity, lifecycle and unsupported-mode guards.
+- Validate on a matched offline stint. Compare timing and deployment at fixed distances, end charge, and measured neutral time. A higher setting alone does not demonstrate a pace improvement.
 
 ### 0.15.0 Measured delivery
 

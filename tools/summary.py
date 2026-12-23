@@ -3,6 +3,10 @@
 Power integration uses interval-start deploy and MGU-K recovery, held until
 the next sample. Times use the simulation step when present, otherwise the
 monotonic log clock. Never infer unobserved energy across a gap or lap line.
+Straight forecasts show the first paired geometric/effective remaining time.
+Legacy traces can supply a separate geometric forecast in horizon_s.
+Full-throttle metrics require at least 95% throttle, and sustained neutral
+time counts entire consecutive neutral runs of at least 0.5 seconds.
 """
 import argparse
 import csv
@@ -17,10 +21,21 @@ from response import read_row
 FLOWS = ("neutral", "deploying", "harvesting", "mixed")
 OUTCOMES = ("reserve_hold", "zero_request", "residual_deployment", "limit_reached",
             "low_delivery", "blocked_deployment", "partial_delivery", "delivering", "unknown")
+STRAIGHT_COLUMNS = (
+    "forecast_at_m", "forecast_at_s", "forecast_cut_s", "forecast_usable_kj",
+    "neutral_start_m", "neutral_start_s", "geometric_remaining_s", "effective_remaining_s", "effective_window_pct",
+    "entry_controller_elapsed_s", "last_controller_elapsed_s", "peak_controller_neutral_s",
+    "entry_tactical_target_pct", "last_tactical_target_pct", "full_throttle_neutral_s",
+    "sustained_neutral_s", "longest_neutral_run_s", "full_throttle_harvest_s",
+    "useful_delivery_s", "useful_delivery_kj", "first_delivery_kw", "peak_delivery_kw", "last_delivery_kw",
+)
 
 
 def optional(row, name):
-    value = float(row.get(name, "nan"))
+    try:
+        value = float(row.get(name, "nan"))
+    except (ValueError, TypeError):
+        return None
     return value if math.isfinite(value) else None
 
 
@@ -88,6 +103,14 @@ class Segment:
         self.speed_loss = 0.
         self.modes = set()
         self.strategies = set()
+        self.straight_metrics = dict.fromkeys(STRAIGHT_COLUMNS)
+        self.neutral_run_s = 0.
+        if kind == "straight":
+            self.straight_metrics.update(full_throttle_neutral_s=0., sustained_neutral_s=0.,
+                                         longest_neutral_run_s=0., full_throttle_harvest_s=0.,
+                                         useful_delivery_s=0., useful_delivery_kj=0.)
+            self.straight_metrics["entry_controller_elapsed_s"] = optional(start, "elapsed_s")
+            self.straight_metrics["entry_tactical_target_pct"] = optional(start, "tactical_target_pct")
         self.totals = dict(duration_s=0., distance_m=0., deploy_kj=0., harvest_kj=0.,
                            braking_harvest_kj=0., full_throttle_harvest_kj=0.)
         for state in FLOWS + OUTCOMES:
@@ -108,6 +131,8 @@ class Segment:
             t["braking_harvest_kj"] += recovered
         elif prev["throttle"] >= .95:
             t["full_throttle_harvest_kj"] += recovered
+        if self.kind == "straight":
+            self.add_straight_interval(prev, dt)
         # Flag a coincidence for review. A speed drop can also reflect drag,
         # traffic or gradient. Do not count the transition into braking.
         def recovering(point):
@@ -131,6 +156,56 @@ class Segment:
         if (self.cut is None and prev["straight"] and cur["straight"]
                 and prev["deploying"] and not cur["deploying"]):
             self.cut = cur
+
+    def add_straight_interval(self, prev, dt):
+        metrics = self.straight_metrics
+        if metrics["effective_remaining_s"] is None:
+            geometric = optional(prev, "run_s")
+            effective = optional(prev, "effective_s")
+            if geometric is not None and geometric > 0 and effective is not None and effective > 0:
+                usable = optional(prev, "usable_j")
+                metrics.update(forecast_at_m=prev["dist_m"], forecast_at_s=prev["t_s"],
+                               forecast_cut_s=prev["t_s"] + effective,
+                               forecast_usable_kj=usable / 1000 if usable is not None else None,
+                               geometric_remaining_s=geometric, effective_remaining_s=effective,
+                               effective_window_pct=100 * effective / geometric)
+            elif metrics["forecast_at_m"] is None:
+                # Legacy run_s could already exclude refused cells.
+                if "effective_s" not in prev:
+                    geometric = optional(prev, "horizon_s")
+                if geometric is not None and geometric > 0:
+                    metrics.update(forecast_at_m=prev["dist_m"], geometric_remaining_s=geometric)
+        metrics["last_controller_elapsed_s"] = optional(prev, "elapsed_s")
+        metrics["last_tactical_target_pct"] = optional(prev, "tactical_target_pct")
+        neutral = optional(prev, "neutral_s")
+        peak = metrics["peak_controller_neutral_s"]
+        if neutral is not None and (peak is None or neutral > peak):
+            metrics["peak_controller_neutral_s"] = neutral
+
+        full_throttle = prev["throttle"] >= .95
+        if full_throttle and prev["flow"] == "neutral":
+            previous_run = self.neutral_run_s
+            if previous_run == 0:
+                self.neutral_start = prev
+            self.neutral_run_s += dt
+            metrics["full_throttle_neutral_s"] += dt
+            metrics["longest_neutral_run_s"] = max(metrics["longest_neutral_run_s"], self.neutral_run_s)
+            if self.neutral_run_s + 1e-9 >= .5:
+                if metrics["neutral_start_m"] is None:
+                    metrics.update(neutral_start_m=self.neutral_start["dist_m"], neutral_start_s=self.neutral_start["t_s"])
+                metrics["sustained_neutral_s"] += dt if previous_run + 1e-9 >= .5 else self.neutral_run_s
+        else:
+            self.neutral_run_s = 0.
+        if full_throttle and prev["flow"] in ("harvesting", "mixed"):
+            metrics["full_throttle_harvest_s"] += dt
+        if full_throttle and prev["deploying"]:
+            kw = prev["deploy_w"] / 1000
+            metrics["useful_delivery_s"] += dt
+            metrics["useful_delivery_kj"] += kw * dt
+            if metrics["first_delivery_kw"] is None:
+                metrics["first_delivery_kw"] = metrics["peak_delivery_kw"] = kw
+            metrics["peak_delivery_kw"] = max(metrics["peak_delivery_kw"], kw)
+            metrics["last_delivery_kw"] = kw
 
     def finish(self, end, reason):
         start = self.start
@@ -157,6 +232,8 @@ class Segment:
             row[prefix + "m"] = point["dist_m"]
             row[prefix + "kmh"] = round(point["speed_mps"] * 3.6, 3)
         row.update((key, round(value, 6)) for key, value in self.totals.items())
+        row.update((key, None if value is None else round(value, 6))
+                   for key, value in self.straight_metrics.items())
         return row
 
 

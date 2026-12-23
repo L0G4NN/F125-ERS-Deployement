@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "l0g4nn.adaptive-ers-2026",
   "name": "Adaptive ERS 2026",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "author": "L0G4NN",
   "kind": [
     "native"
@@ -67,7 +67,7 @@
       "id": "learn_laps",
       "type": "toggle",
       "label": "Learn observed lap energy",
-      "description": "Share validated acceleration zones across cars and save them per circuit. Battery forecasts remain private to each car and mode.",
+      "description": "Share validated acceleration zones across cars and save them per circuit. Each car learns its own delivery windows and battery forecasts. Flashbacks remove overwritten intervals.",
       "default": true,
       "binds": "native"
     },
@@ -112,6 +112,7 @@
       "id": "finish_soc_percent",
       "type": "slider",
       "label": "Player race finish SOC target (%)",
+      "description": "Base target in Race. Close battles and the last two laps can release part of it. The minimum planned SOC still applies.",
       "min": 0,
       "max": 100,
       "step": 5,

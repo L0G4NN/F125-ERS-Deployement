@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**[Download v0.15.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.15.0-preview/Adaptive-ERS-2026-0.15.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.15.0-preview/Adaptive-ERS-2026-0.15.0-preview.zip) · [Changelog](CHANGELOG.md)
+**[Download v0.16.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.16.0-preview/Adaptive-ERS-2026-0.16.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.16.0-preview/Adaptive-ERS-2026-0.16.0-preview.zip) · [Changelog](CHANGELOG.md)
 
 Adaptive ERS manages battery use for the player and AI in F1 25 offline races, sprints and qualifying with 2026 cars. The game controls actual power delivery and recovery.
 
@@ -18,15 +18,15 @@ If the strategy row appears but left/right does nothing, check the game build ag
 - A native Overtake interval can contribute to learning the circuit. A pause releases active changes and discards the incomplete lap while preserving completed history on a continuous timeline.
 - Search `loader.log` for `[adaptive-ers-clip]` to find sustained recovery under power. Compare matching laps with the [trace tool](tools/compare_traces.py).
 
-## Power response in 0.15
+## Power response in 0.16
 
-Keep **Learn observed lap energy**, **Apply ERS strategies** and **Straight-line assist** enabled to try the new pacing. The same rules apply independently to the player and included AI. The first chequered flag no longer ends assist for a driver who is still running. A continuous qualifying start can open a timed lap even when the game keeps the same lap number.
+Enable **Learn observed lap energy**, **Apply ERS strategies** and **Straight-line assist**. The controller checks how much power the car delivers at the start of a straight and how early it stops deploying. Each car learns separate responses for the native mode (Medium or Hotlap) and strategy (Race or Qualify), by gear, speed and time at full throttle.
 
-The addon measures output after verified settings in Medium and Hotlap. It can increase earlier demand by up to 15% on a known straight when the car has surplus charge, responds well now and repeatedly fails to deploy farther ahead. A full request remains full. The game determines delivered power. This change cannot force 350 kW, guarantee a target SOC, or turn on harvesting.
+When the circuit has a known straight, a modest early bias is available on the first pass in gears 3–6. One verified pass with sustained neutral running can raise the pacing multiplier to 1.30. Matching evidence on two laps raises the limit to 1.75 in Race or 2.25 in Qualify. The budget, residual power, measured lap allowance and native maximum can still lower the request. The multiplier changes timing and cannot force a power level or start harvesting.
 
-With tracing enabled, compare `expected_full_w` (estimated full-setting response) with `prior_nominal_w` (previous verified setting times maximum) and `deploy_w` (measurement). A missing estimate means insufficient evidence. `response_samples` counts prior observations up to 32, `weak_cells` counts repeated low-output sections, and `pacing_factor` shows the requested pacing change. `energy_cells` counts calibrated sections in this native mode and control state. `coverage_pct` includes mixed-mode geometry.
+The model keeps up to 2,048 verified intervals per car across three laps. Flashbacks discard overwritten intervals. Stopping deployment during a shift, running out of energy or actively recovering cannot establish a sustained neutral cut. A rebuilt car or a driver change starts a new history.
 
-For a matched test, keep the circuit, weather, native mode, setup, fuel and tyres fixed. Record separate logs with strategies disabled, then strategies on with assist off, then both on. Use four consecutive flying laps per run where possible. Keep Boost off or mark its timing. Repeat for one AI car using Trace vehicle ID. Compare measured energy, speed at fixed distances and braking SOC. The new model needs consecutive passes without flashbacks.
+For a comparison, keep circuit, weather, native mode, setup, fuel and tyres fixed. Record separate runs with strategy off, strategy on with assist off, and both on. Aim for three consecutive flying laps with no manual Boost. Compare speed at fixed distances, segment times, SOC at braking and SOC at the line. Repeat for one opponent with **Trace vehicle ID**.
 
 ## Driver controls
 
@@ -42,23 +42,25 @@ With an 80% upper target, Charge requests no eligible positive assist at 75%. At
 
 You can select Charge on a Bahrain out-lap and switch to Qualify before the final corner. The MFD selection takes effect at the next controller sample, nominally within 0.1 seconds. Each car tracks a target from its current charge to the finish reserve over the distance left. The target resets each lap and when you switch strategy. At high throttle, a surplus increases demand and a deficit reduces it. Qualify also boosts corner exit demand and spends remaining energy as the timing line approaches.
 
-## AI race deployment
+## Race tactics for the player and AI
 
-Leave **Include AI drivers** and **Apply ERS strategies** on for offline testing. The new **AI race finish SOC target** defaults to 15%. The existing player Race slider keeps your previous value. Both use the same minimum and maximum settings.
+Select **Race** in the addon MFD to use automatic tactics in a race or sprint. **Include AI drivers** enables the same decisions for opponents. Each car uses its own measured charge and gaps. The game retains control of native Overtake. Manual Charge and Qualify selections stay separate.
 
-| AI decision | When it applies | Default planning target |
-| --- | --- | --- |
-| Race | Normal running | 15% |
-| Push | At least 45% charge, or 35% when the last two complete controlled laps averaged a gain of at least two percentage points per lap | 10% |
-| Attack / Defend | A valid gap of one second or less to a nearby rival ahead / behind and at least 25% charge | 10% |
-| FinalPush | The session reports this car is on its last lap | 5% |
-| Charge | At or below 5% until the car recovers to 15%, or 10% on the last lap | Recovery |
+| Situation | Player target | AI target |
+|---|---:|---:|
+| Normal running | 25% | 15% |
+| Prepare for a rival within 1.5 s | 45% soft | 35% soft |
+| Attack or defend within 1.0 s, or push with surplus | 15% | 10% |
+| Recover after a battle for 2–8 s | 40% soft | 30% soft |
+| Penultimate lap | 14% | 9.5% |
+| Final lap | 7.5% soft, 5% floor | 7.5% soft, 5% floor |
+| Safety car or virtual safety car | Charge towards 80% | Charge towards 80% |
 
-The table assumes default settings. Push starts 30 percentage points above the AI Race target, or 20 points above when the car is consistently gaining charge. Once pushing, the threshold drops to 12 points above target to avoid rapid switching. Attack and Defend take priority over ordinary Push. These thresholds still need race validation.
+These defaults follow the configured targets. A soft goal changes pacing without increasing the protected reserve. The default battle entry requires at least 25% charge. The car can continue the battle out to 1.3 seconds. Small changes in the nearest rival or short gaps in telemetry are filtered. With no reliable gaps, normal energy and lap decisions remain available.
 
-Push, Attack and Defend prioritise eligible straights. If the gap or race length is unavailable, the other decisions still work. Qualifying continues to use each AI driver's out-lap, flying lap or in-lap status. Native Overtake remains under game control.
+Normal Push starts at 45% for both cars by default, or 35% if the last two complete controlled laps averaged a gain of at least two percentage points per lap. The planner trims demand on repeated losses. During a confirmed safety car or VSC the controller can only reduce eligible deployment. It skips these periods when learning. A driver still running after the leader finishes retains control until their own finish.
 
-Look for `ai_intent` in the status and trace rows. It explains the tactical decision while `strategy` identifies the underlying planner. A status gap of -1 means no eligible nearby rival was identified on that side. The analysis tools export `prior_ai_intent` alongside the following power measurement. Compare matched stints at the same AI difficulty with similar fuel, tyre condition and weather. Check actual deployment, battery at the line, and speed at the end of the straight.
+In the log, `ai_intent` also reports player Race tactics. `mfd_index` remains the player's selection and `strategy` is the planner currently running. A gap of -1 means there was no eligible nearby rival on that side.
 
 ## Circuit learning and storage
 
@@ -70,9 +72,12 @@ The log distinguishes unavailable storage, missing or unreadable files, unsuppor
 
 After Overtake ends, the controller immediately considers the electrical power still being delivered. It starts with 1.5 seconds of protection (at least 2 seconds immediately after high-power Overtake), extending to 2.5 seconds if output persists after a verified zero setting. Native Overtake retains control while selected. The game can continue deploying or harvesting even when the gear setting changes. SOC targets are planning goals.
 
-For a Spa check, compare `run_s` (effective acceleration time), `lag_s` (reserve protection), `residual_s` (delivery after a zero setting) and `blocked_s` (recovery under a near-full setting). `shared_run` paces an acceleration zone. `response_cap` trims demand and `residual_cut` holds a zero request until charge recovers or the driver lifts. Keep the original trace for comparison and record any manual Overtake use.
+For a Spa check, compare `run_s` (geometric acceleration time), `lag_s` (reserve protection), `residual_s` (delivery after a zero setting) and `blocked_s` (recovery under a near-full setting). `shared_run` paces an acceleration zone. `response_cap` trims demand and `residual_cut` holds a zero request until charge recovers or the driver lifts. Keep the original trace for comparison and record any manual Overtake use.
 
 ## Reading the learning diagnostics
+
+- Compare `run_s` with `effective_s` for the predicted remaining delivery window. Zero means no learned forecast. `elapsed_s` and `neutral_s` track the current acceleration and neutral intervals. `usable_j` caps present energy above the protected target by the measured deployment allowance. `tactical_target_pct` is the soft goal.
+- `expected_full_w` estimates full-setting response after at least three paired observations. `response_samples` counts retained observations in the current band, `weak_cells` counts repeated neutral sections and `pacing_factor` gives the timing multiplier. Compare `prior_nominal_w` with measured `deploy_w`. A missing prediction appears as `nan`.
 
 - Each car learns individual sections between two observed boundaries. `coverage_pct` shows the share of 128 sections with at least three passes by this car across modes. `ready_cells` is the count. A driver can reach full coverage even when pits or flashbacks interrupted every lap.
 - Geometry helps estimate acceleration time. The separate section power and net-energy predictions run in observation mode. `power_error_w` and `net_error_j` report the measured value minus the previous mean on completion of a section with at least three earlier matching passes. A positive net error means the car spent more battery than predicted. `section_finish_j` estimates the charge at the line only when every remaining section has enough observations for this native mode and control state. Unknown values appear as `nan`.
@@ -94,7 +99,7 @@ The controller uses Swofty's reversible current-gear layers. Reductions scale a 
 
 The setting is a fraction before the game's track factor. A zero track factor can still prevent deployment. The controller does not call the experimental AI mode selector or simulate button presses. The game supplies the braking recovery, electrical power limits and per-lap allowances. Native Overtake (raw mode 2), None and unrecognised modes receive no layer.
 
-Braking, lifting below half throttle, entering the pits, a caution, pausing, ending the session or losing valid telemetry releases the adjustment. The controller checks the car handle, role, field identity and immediate readback. Release failures are retried before reusing a layer. Core layers follow vehicle slots across rebuilds, so the addon also watches car rebuild/reset events. Swofty exposes no independent 2026 Boost activation signal. Its interaction with a Medium or Hotlap gear cell and the effect on actual AI pace still need an offline game run.
+Braking, lifting below half throttle, entering the pits, a red flag, a local yellow outside a confirmed safety car or VSC, pausing, ending the session or losing valid telemetry releases the adjustment. The controller checks the car handle, role, field identity and immediate readback. Release failures are retried before reusing a layer. Core layers follow vehicle slots across rebuilds, so the addon also watches car rebuild/reset events. Swofty exposes no independent 2026 Boost activation signal. Its interaction with a Medium or Hotlap gear cell and the effect on actual AI pace still need an offline game run.
 
 **Enable adaptive ERS and telemetry** is the master switch. Turn off **Apply ERS strategies** to record stock laps and compare the strategy estimates. **Include AI drivers** controls opponents independently. A missing MFD row leaves the player on native deployment. Missing car operations or an unavailable session, pause or resume subscription limit the addon to observation. With control on, the addon checks all racer identities even if AI control is off. An incomplete racer count, a conflicting player ID or a detected human opponent blocks adjustments. These checks cannot prove a session is offline. Keep online play out of scope.
 
@@ -121,6 +126,7 @@ python tools/summary.py loader.log summary.csv
 Open the CSV and filter for `kind=straight`. Find the section by lap and distance. At Monza the timing line divides the main straight into two records. Inspect both, including the one ending at T1 braking. Use `cut_t_s`, `cut_seq`, speed and lap distance to align a recording. Mark Boost presses separately. The log clock starts at the first accepted trace row.
 
 - Compare `entry_soc_pct`, `cut_soc_pct` and `braking_soc_pct`. The cut is the first observed transition below 1 kW of deployment while still on the straight. A missing cut or brake observation leaves the field blank.
+- On straight rows compare `forecast_cut_s` and `forecast_usable_kj` with `neutral_start_s`, `neutral_start_m` and `useful_delivery_kj`. Times use the trace clock. The first sustained neutral period lasts at least 0.5 s. It may include a deliberate hold, so check the outcome before attributing it to clipping. Older logs leave unsupported predictions blank.
 - Check `neutral_s` and `neutral_m`. Both measured deployment and MGU-K recovery were below 1 kW. A steady HUD percentage alone cannot establish this.
 - Compare `reserve_hold_s` with `blocked_deployment_s`. A hold follows a verified zero command for reserve protection. Blocked delivery requires a positive verified nominal command of at least 10 kW and less than 1 kW delivered for at least 0.5 s, even with zero recovery. The initial waiting period counts as low delivery. A confirmed exhausted deployment allowance has its own outcome.
 - Inspect `harvest_kj`, `braking_harvest_kj` and `full_throttle_harvest_kj` on the lap row. A `superclipping_candidate` flags sustained full-throttle recovery alongside speed loss. Check footage for gradient, traffic and other causes.

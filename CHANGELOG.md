@@ -1,5 +1,15 @@
 # Adaptive ERS 2026 release history
 
+## 0.16.0
+
+Windows offline preview for Race and Qualify. Leave Apply ERS strategies, Learn observed lap energy and Straight-line assist enabled to test deployment timing.
+
+- Use measured neutral intervals to spend energy earlier on the same straight. Keep separate response history for Medium, Hotlap, Race and Qualify. A flashback removes superseded evidence.
+- Race now prepares for a nearby rival, attacks or defends, then recovers. The player and AI retain separate normal reserves. Account for recent lap energy balance and release reserves over the last two laps.
+- Under a confirmed safety car or VSC, Race and included AI can withhold eligible deployment to conserve charge. Suspend learning until racing resumes.
+- Compare predicted windows, measured sustained neutral intervals, available energy and tactical targets in the trace and straight summary.
+- Native Boost, braking recovery and power limits remain under game control. Verify speed, energy and lap times in a matched offline run.
+
 ## 0.15.0
 
 Windows offline preview. Install a single package. Keep a copy of the previous build for matched comparisons.

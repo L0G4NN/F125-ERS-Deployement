@@ -335,7 +335,7 @@ void test_race_controls() {
     };
 
     learning = false;
-    player_store = 2e6f;
+    player_store = 1.76e6f; // 44%, below the automatic Push threshold
     lap_number = 0;
     percent = 62;
     mfd_index = 0;
@@ -347,6 +347,9 @@ void test_race_controls() {
     advance(1);
     assert(player_cells.mode[1] > 0 && player_cells.mode[1] < stock[1]);
     assert(tokens.size() == 1);
+    player_store = 2e6f; // Surplus prompts Push in Race.
+    advance(1);
+    assert_stock();
     ++percent;
     mfd_index = 2;
     advance(1);
@@ -454,6 +457,7 @@ void test_race_controls() {
 }
 
 void test_ai_race_controls() {
+    player_store = 1.6e6f; // Normal Race, keep the AI decision independent.
     include_ai = ai_present = true;
     ai_store = 160000;
     mfd_index = 1;
@@ -508,7 +512,13 @@ void test_ai_tactics(){
     ++percent;
     pair_gap=700;
     expect("Attack");
-    assert(ai_cells.mode[1]>cruising && player_cells.mode[1]==human);
+    assert(ai_cells.mode[1]>cruising && player_cells.mode[1]>human);
+    trace_vehicle=player_id;
+    expect("Defend");
+    assert(last_trace.find("tactical_target_pct=15.00")!=std::string::npos);
+    assert(last_trace.find("mfd_index=1 ")!=std::string::npos);
+    trace_vehicle=ai_id;
+    expect("Attack");
     assert(last_trace.find("finish_pct=10.0 ")!=std::string::npos);
     ai_native=2;
     expect("Attack");
@@ -519,18 +529,42 @@ void test_ai_tactics(){
     expect("Defend");
     assert(ai_cells.mode[1]>cruising);
     pair_gap=-1;
+    expect("Defend"); // Brief missing gaps do not reset a battle.
+    advance(8);
     expect("Race");
     pair_gap=600;
     player_pit=2;
     expect("Race");
     player_pit=0;
-    total_laps=5;
+    pair_gap=1400;
+    expect("PrepareDefend");
+    pair_gap=600;
     expect("Defend");
+    total_laps=5;
+    expect("PenultimatePush");
+    assert(last_trace.find("finish_pct=9.5 ")!=std::string::npos);
+    total_laps=0;
     ai_offset=210; // A stale short gap with a large physical separation.
     expect("Race");
     total_laps=4;
     expect("FinalPush");
     assert(last_trace.find("finish_pct=5.0 ")!=std::string::npos);
+    for(auto flag : {1,2}){
+        safety_car=flag;
+        yellow_sectors=1;
+        expect("SafetyCharge");
+        assert(ai_cells.mode[1]==0 && player_cells.mode[1]==0);
+        assert(last_trace.find("tactical_target_pct=80.00")!=std::string::npos);
+        ai_native=raw_mode=2;
+        advance(1);
+        assert(tokens.empty());
+        ai_native=raw_mode=1;
+        red_flag=1;
+        advance(1);
+        assert(tokens.empty());
+        red_flag=yellow_sectors=safety_car=0;
+        expect("FinalPush");
+    }
     ai_store=160000;
     expect("Charge");
     assert(ai_cells.mode[1]==0);

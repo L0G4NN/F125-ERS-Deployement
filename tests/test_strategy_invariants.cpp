@@ -33,6 +33,15 @@ int main() {
         if(i%60==0)in.position=0.;
         for(auto mode:{StrategyMode::race, StrategyMode::qualify, StrategyMode::charge}) {
             in.mode=mode;
+            in.gear=3+int(rng()%6);
+            in.deploy_left_j=unit()*6.e6;
+            in.geometric_s=unit()*20.;
+            in.expected_w=unit()*in.native_max_deploy_w;
+            in.recent_gain=(unit()-.5)*.2;
+            in.soft_goal=unit();
+            in.press_straight=i%2==0;
+            in.delivery_factor=window_factor(in,in.geometric_s,1.+unit()*1.5);
+            assert(in.delivery_factor>=1 && in.delivery_factor<=(mode==StrategyMode::qualify ? 2.25 : 1.75));
             const auto plan=plan_strategy(in,&stock);
             ++decisions;
             assert(plan && plan->map.has_value()==(mode!=StrategyMode::charge) && plan->scale>=0 && plan->scale<=1.);

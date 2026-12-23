@@ -1,6 +1,7 @@
 // Deterministic CPU and process memory benchmark. See docs/benchmark.md.
 #include "adaptive.hpp"
 #include "diagnostics.hpp"
+#include "delivery.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -59,6 +60,7 @@ struct Car {
     ers::Trajectory trajectory;
     ers::AiStrategyState ai;
     ers::Response response;
+    ers::DeliveryMap model;
     ers::Diagnostics diagnostics;
     unsigned weighted{};
     double checksum{};
@@ -77,24 +79,35 @@ struct Car {
         sections.observe(circuit,point,speed);
         learner.feed(point);
         ers::SocSetpoints base;
-        auto mode=ers::StrategyMode::race;
-        if(id){
-            base.finish=.15;
-            mode=ers::ai_strategy(ai,ers::StrategySession::race,ers::QualifyingPhase::unknown,
-                store/capacity,base,{id%2 ? 900 : 2000,-1,false,learner.recent_gain(lap)}).value();
-            base=ai.targets(base);
-        }
-        auto goal=ers::strategy_setpoints(mode,base).value().finish;
+        if(id)base.finish=.15;
+        const double gain=learner.recent_gain(lap);
+        const auto mode=ers::ai_strategy(ai,ers::StrategySession::race,ers::QualifyingPhase::unknown,
+            store/capacity,base,{id%2 ? 900 : 2000,-1,false,gain,false,false,dt,id==0}).value();
+        const auto soft=ai.soft_target(base);
+        base=ai.targets(base);
+        const auto goal=ers::strategy_setpoints(mode,base).value().finish;
         ers::StrategyInput input{mode,base,pos,5600.,speed,store,capacity,deploy,maximum,
-            throttle,brake,dt,straight,trajectory.target(lap,mode,pos,store/capacity,goal,capacity),ai.pressing()};
+            throttle,brake,dt,straight,trajectory.target(lap,mode,pos,store/capacity,soft,capacity),ai.pressing()};
+        const double run=straight ? circuit.horizon(pos,5600.,speed,{}) : 0.;
+        input.soft_goal=soft;
+        input.recent_gain=gain;
+        input.deploy_left_j=6.e6;
+        if(straight){
+            model.observe({lap,raw,gear,mode,pos,speed,dt,deploy,maximum,throttle,brake,
+                           store/capacity-goal,input.deploy_left_j,harvest,run});
+            input.gear=gear;
+            input.expected_w=model.expected_w;
+            input.geometric_s=run;
+            input.delivery_factor=ers::window_factor(input,run,model.factor(circuit,5600.,run));
+        }else model.interrupt();
         auto plan=ers::plan_strategy(input,&learner.stock_modes[raw],&learner.road_modes[raw],
                                      &learner.priorities[raw]).value();
         weighted+=plan.allocation.has_value();
         const double unknown=std::numeric_limits<double>::quiet_NaN();
         if(!braking){
-            auto horizon=straight ? circuit.horizon(pos,5600.,speed,response.refusals(raw)) : 0.;
-            response.adjust(plan,input,gear,raw,harvest,horizon);
+            response.adjust(plan,input,gear,raw,harvest,run/input.delivery_factor);
             response.command(gear,raw,mode,plan.scale);
+            if(straight)model.command(plan.scale);
         }else response.release(false);
         // Assume perfect readback of a unit cell for the synthetic command.
         auto result=diagnostics.observe({dt,deploy,harvest,throttle,brake,gear,raw,int(mode),
