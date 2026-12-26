@@ -35,7 +35,7 @@ struct LeaseBackend {
 enum class LeaseResult { native, simulated_apply, held, restore_failed, acquire_failed, locked };
 class LeaseManager {
     struct Slot { std::optional<uint64_t> token; LeaseIdentity id{}; double scale=1; };
-    std::array<Slot,32> slots{};
+    std::array<Slot,64> slots{};
     bool fault=false;
     bool drop(Slot& slot,LeaseBackend& backend){
         if(!slot.token)return true;

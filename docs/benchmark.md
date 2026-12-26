@@ -14,7 +14,7 @@ cl /std:c++20 /O2 /DNDEBUG /EHsc /I native/src tools/benchmark.cpp /link Psapi.l
 .\benchmark.exe 22 70
 ```
 
-The optional arguments are car count (1–32, default 22) and laps (5–500, default 70). Run each configuration as a new process so peak memory starts afresh. Repeat timings on the same host with a similar background load.
+The optional arguments are car count (1–64, default 22) and laps (5–500, default 70). Run each configuration as a new process so peak memory starts afresh. Repeat timings on the same host with a similar background load.
 
 ## Workload
 

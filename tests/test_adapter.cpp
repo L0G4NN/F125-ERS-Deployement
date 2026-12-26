@@ -47,7 +47,7 @@ float ai_offset=0;
 bool trace_enabled = false;
 int trace_vehicle = -1;
 unsigned trace_rows = 0, trace_starts = 0, trace_resets = 0;
-std::string last_trace;
+std::string last_trace, last_overtake;
 std::string last_player_row, last_energy_row, last_map_row;
 SwoftyFrameFn tick = nullptr;
 std::map<std::string, SwoftyEventFn> event_callbacks;
@@ -58,7 +58,7 @@ struct DriveCells {
 };
 DriveCells player_cells, ai_cells;
 unsigned grid_size = 0, grid_sample = 0;
-std::array<DriveCells,SWOFTY_LIVE_MAX_CARS> grid_cells;
+std::array<DriveCells,swofty::live::max_cars> grid_cells;
 constexpr unsigned samples_per_lap = 900;
 unsigned energy_rows = 0, weighted_maps = 0;
 struct LayerToken { float* cell; float stock; };
@@ -228,6 +228,7 @@ void capture_log(const char* format, ...) {
     va_end(args);
     if(std::strstr(line,"[adaptive-ers] trace started"))++trace_starts;
     if(std::strstr(line,"[adaptive-ers] trace reset"))++trace_resets;
+    if(std::strstr(line,"[adaptive-ers-overtake]"))last_overtake=line;
     if(std::strstr(line,"[adaptive-ers-trace]")){
         assert(std::strlen(line)<sizeof(line)-1 && std::strstr(line," track="));
         ++trace_rows;
@@ -850,6 +851,59 @@ void test_trace() {
     trace_enabled=false;
 }
 
+#ifdef SWOFTY_CAR_FLAG_OVERTAKE_KNOWN
+void test_overtake_trace(SwoftyApi& api){
+    static uint32_t flags=SWOFTY_CAR_FLAG_OVERTAKE_KNOWN;
+    SwoftyTelemetry telemetry{};
+    telemetry.available=[](){return 1;};
+    telemetry.session=[](SwoftySessionState* s)->int{
+        s->udp_format=2026;
+        s->packets_seen=1u<<16;
+        s->session_type=session_type;
+        s->track_length=uint32_t(std::lround(track_length_m));
+        s->participant_count=2;
+        return SWOFTY_ASSET_OK;
+    };
+    telemetry.participant=[](uint32_t id,SwoftyParticipant* p)->int{
+        p->team=5; p->driver_id=250+id; p->race_number=id==1 ? 44 : 16;
+        return SWOFTY_ASSET_OK;
+    };
+    telemetry.car=[](uint32_t id,SwoftyCarState* c)->int{
+        c->flags=id==1 ? flags : 0;
+        return SWOFTY_ASSET_OK;
+    };
+    api.telemetry=&telemetry;
+    const auto original=player_detail;
+    player_detail.have=SWOFTY_LIVE_HAVE_IDENTITY;
+    player_detail.team_id=5;
+    player_detail.driver_id=251;
+    player_detail.race_number=0;
+    trace_enabled=include_ai=ai_present=true;
+    strategy_enabled=false;
+    raw_mode=1;
+    trace_vehicle=-1;
+    fire(SWOFTY_EVENT_SESSION_START);
+    advance(1);
+    assert(last_trace.find("ot=baseline ")!=std::string::npos);
+    flags|=SWOFTY_CAR_FLAG_OVERTAKE_ACTIVE;
+    advance(1);
+    assert(last_trace.find("ot=changed ot_slot=1 ot_avail=0 ot_active=1")!=std::string::npos);
+    assert(last_overtake.find("car=12 participant=32 driver_id=251 number=44")!=std::string::npos);
+    assert(last_overtake.find("active_delta=1 ")!=std::string::npos);
+    advance(3);
+    assert(last_trace.find("ot=unconfirmed ot_slot=1 ot_avail=-1 ot_active=-1")!=std::string::npos);
+    fire(SWOFTY_EVENT_SESSION_END);
+    fire(SWOFTY_EVENT_SESSION_START);
+    flags=SWOFTY_CAR_FLAG_OVERTAKE_KNOWN;
+    advance(1);
+    assert(last_trace.find("ot=baseline ")!=std::string::npos && tokens.empty());
+    fire(SWOFTY_EVENT_SESSION_END);
+    api.telemetry=nullptr;
+    player_detail=original;
+    trace_enabled=false;
+}
+#endif
+
 // A deterministic load test of the registered callback, including learning,
 // logging and the fake layer API. These counters do not model vehicle physics.
 void test_grid(unsigned count,unsigned laps) {
@@ -858,7 +912,7 @@ void test_grid(unsigned count,unsigned laps) {
     grid_size=count;
     raw_mode=1;
     mfd_index=1;
-    std::array<bool,SWOFTY_LIVE_MAX_CARS> adjusted{};
+    std::array<bool,swofty::live::max_cars> adjusted{};
     learning=include_ai=true;
     fire(SWOFTY_EVENT_SESSION_START);
     for(grid_sample=0;grid_sample<laps*samples_per_lap;++grid_sample){
@@ -1054,9 +1108,13 @@ int main() {
     test_signed_power_and_line();
     test_flying_start();
     test_trace();
+#ifdef SWOFTY_CAR_FLAG_OVERTAKE_KNOWN
+    test_overtake_trace(api);
+#endif
     test_ai_tactics();
     test_grid(22,70);
     test_grid(SWOFTY_LIVE_MAX_CARS,6);
+    if constexpr(swofty::live::max_cars>32)test_grid(swofty::live::max_cars,6);
 
     assert(!saved.empty());
     const auto reads=restored;

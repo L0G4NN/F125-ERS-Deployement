@@ -30,7 +30,7 @@ int main(){
     r.decision.reason=Reason::no_deficit;assert(m.update(r,b)==LeaseResult::native);r.decision.reason=Reason::deficit;
     assert(m.update(r,b)==LeaseResult::simulated_apply);
     r.id.incarnation=18;assert(m.update(r,b)==LeaseResult::simulated_apply&&b.active.size()==1);
-    auto other=r;other.id.vehicle=1;assert(m.update(other,b)==LeaseResult::simulated_apply&&b.active.size()==2);
+    auto other=r;other.id.vehicle=63;assert(m.update(other,b)==LeaseResult::simulated_apply&&b.active.size()==2);
     b.fail_remove=true;r.gate.live=false;assert(m.update(r,b)==LeaseResult::restore_failed&&m.faulted()&&b.active.size()==2);
     b.fail_remove=false;assert(m.update(other,b)==LeaseResult::locked&&b.active.empty());
     assert(m.rearm(b));b.fail_add=true;assert(m.update(other,b)==LeaseResult::acquire_failed&&m.faulted());

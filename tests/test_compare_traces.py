@@ -1,4 +1,6 @@
 import sys
+import io
+import contextlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from compare_traces import compare, neutral_under_request, read_lap
 from response import intervals
+from compare_traces import list_captures, ot_flags, delivery_evidence
+from overtake import events, export
 
 
 def trace(active):
@@ -33,6 +37,54 @@ class TraceTests(unittest.TestCase):
     def load(self, text, control=1):
         self.path.write_text("other message\n" + text, encoding="utf-8")
         return read_lap(self.path, 4, control)
+
+    def test_weekend(self):
+        begin = "[adaptive-ers] trace started car=12\n"
+        race = trace(1).replace("gen=1", "gen=2")
+        quali = trace(1).replace("session=15", "session=5")
+        self.path.write_text(begin + quali + begin + trace(0) + begin + race, encoding="utf8")
+        with self.assertRaises(ValueError):
+            read_lap(self.path, 4, 1)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            list_captures(self.path)
+        self.assertIn("capture=3 gen=2 session=15", output.getvalue())
+        stock = read_lap(self.path, 4, 0, session=15, gen=1)
+        active = read_lap(self.path, 4, 1, capture=3)
+        self.assertEqual(compare(stock, active)[0]["stock_capture"], 2)
+        with self.assertRaises(ValueError):
+            compare(stock, read_lap(self.path, 4, 1, session=5))
+        with self.assertRaises(ValueError):
+            read_lap(self.path, 4, 1, gen=9)
+        self.path.write_text(begin + race + begin + race, encoding="utf8")
+        with self.assertRaises(ValueError):
+            read_lap(self.path, 4, 1, gen=2)
+        self.assertEqual(len(read_lap(self.path, 4, 1, capture=2)), 3)
+
+    def test_transition_export(self):
+        event = ("[adaptive-ers-overtake] gen=12 session=15 seq=44 car=0 participant=5 driver_id=4 number=9 "
+                 "player=1 ai=0 lap=1 dist_m=45.2 speed_kmh=295 soc_pct=65 raw_mode=1 control=1 "
+                 "deploy_w=205000 harvest_k_w=0 ot_slot=2 ot_avail=0 ot_active=1 active_delta=1 track=Las Vegas")
+        availability = event.replace("active_delta=1", "active_delta=0")
+        ai = event.replace("player=1 ai=0", "player=0 ai=1").replace("205000", "140000")
+        output = io.StringIO()
+        groups = export([event, availability, ai], output)
+        self.assertEqual(groups[("Las Vegas", 15, 12, 1, "player")], [2, 1, 205.])
+        self.assertEqual(groups[("Las Vegas", 15, 12, 1, "AI")], [1, 1, 140.])
+        self.assertIn("availability", output.getvalue())
+        with self.assertRaises(ValueError):
+            list(events([event.replace("ot_active=1", "ot_active=0")]))
+        self.assertEqual(ot_flags(dict(ot="unconfirmed", ot_avail="1", ot_active="1")), (None, None))
+        self.assertEqual(ot_flags(dict(ot="changed", ot_avail="0", ot_active="1")), (0, 1))
+
+    def test_refusal_evidence(self):
+        row = dict(outcome="BLOCKED_DEPLOYMENT", prior_nominal_w="350000", deploy_w=0, harvest_k_w=0,
+                   deploy_left_j="50000", no_delivery_s=.5)
+        self.assertEqual(delivery_evidence(row), "neutral_under_request")
+        for key, value, expect in (("deploy_left_j", "nan", "allowance_unknown"),
+                                   ("deploy_left_j", 0, "lap_limit"), ("harvest_k_w", 14000, "recovery_under_request"),
+                                   ("prior_nominal_w", "nan", "unknown"), ("outcome", "RESERVE_HOLD", "reserve_hold")):
+            self.assertEqual(delivery_evidence({**row, key: value}), expect)
 
     def test_nearest_eligible(self):
         active = self.load(trace(1))

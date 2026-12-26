@@ -126,8 +126,8 @@ int integer(std::string_view text){
 
 int main(int argc,char** argv){
     const int count=argc>1 ? integer(argv[1]) : 22, laps=argc>2 ? integer(argv[2]) : 70;
-    if(argc>3 || count<1 || count>32 || laps<5 || laps>500){
-        std::cerr<<"Usage: benchmark [cars 1..32] [laps 5..500]\n";
+    if(argc>3 || count<1 || count>64 || laps<5 || laps>500){
+        std::cerr<<"Usage: benchmark [cars 1..64] [laps 5..500]\n";
         return 2;
     }
     using Clock=std::chrono::steady_clock;

@@ -37,6 +37,24 @@ def monza():
 
 
 class SummaryTests(unittest.TestCase):
+    def test_block_context_and_flag_coverage(self):
+        context = dict(outcome="BLOCKED_DEPLOYMENT", prior_nominal_w=350000,
+                       deploy_left_j=1200000, no_delivery_s=.6)
+        rows = list(summaries([sample(0, ot="changed", ot_avail=0, ot_active=1, **context),
+                               sample(1, ot="unconfirmed", harvest_k_w=25000, **context), sample(2)]))
+        for row in rows:
+            self.assertEqual(row["first_block_nominal_kw"], 350.)
+            self.assertEqual(row["first_block_ot_active"], 1)
+            self.assertEqual(row["first_block_evidence"], "neutral_under_request")
+            for key in ("ot_known_s", "ot_active_s", "ot_unknown_s", "recovery_under_request_s", "neutral_under_request_s"):
+                self.assertAlmostEqual(row[key], .1)
+
+    def test_missing_allowance_is_unknown(self):
+        rows = list(summaries([sample(0, outcome="BLOCKED_DEPLOYMENT", prior_nominal_w=350000,
+                                      no_delivery_s=.6), sample(1)]))
+        self.assertEqual(rows[0]["first_block_evidence"], "allowance_unknown")
+        self.assertIsNone(rows[0]["first_block_left_j"])
+
     def test_monza_plateau_then_braking(self):
         rows = list(summaries(monza()))
         lap, = [r for r in rows if r["kind"] == "lap"]

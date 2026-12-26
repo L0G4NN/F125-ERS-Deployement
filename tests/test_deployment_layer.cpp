@@ -28,7 +28,7 @@ struct FakeOps {
     };
     static inline FakeOps* instance{};
     SwoftyCarOps table{};
-    std::array<FakeCar*, SWOFTY_LIVE_MAX_CARS> cars{};
+    std::array<FakeCar*, ers::vehicle_slots> cars{};
     std::map<uint32_t, Token> tokens;
     std::vector<Token> pending;
     uint32_t next_token{1}, release_error{}, last_index{}, last_field{};
@@ -399,7 +399,24 @@ void floor_restoration(){
     assert(api.tokens.empty() && cell==0.25f);
 }
 
+void highest_vehicle() {
+    constexpr auto last=ers::vehicle_slots-1;
+    static_assert(ers::rebuild_bit(last)==(uint64_t{1}<<last));
+    static_assert(ers::rebuild_bit(last+1)==0 && ers::rebuild_bit(999)==0);
+    FakeOps api;
+    FakeCar driver{true};
+    api.cars[last]=&driver;
+    driver.cell(1,3)=.5f;
+    ers::DeploymentLayers layers;
+    assert(layers.apply(&api.table,snapshot(last,true),.5f)==ers::LayerStatus::active);
+    assert(layers.has_lease(last) && !layers.has_lease(0) && driver.cell(1,3)==.25f);
+    assert(layers.apply(&api.table,snapshot(last+1,true),.5f)==ers::LayerStatus::identity_mismatch);
+    layers.clear();
+    assert(api.tokens.empty() && driver.cell(1,3)==.5f);
+}
+
 int main() {
+    highest_vehicle();
     floor_restoration();
     scoped_layers_and_stock_modes();
     unsupported_and_wrong_identity();
