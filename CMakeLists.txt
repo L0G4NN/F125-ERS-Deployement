@@ -38,6 +38,8 @@ endif()
 
 set(SWOFTY_SDK_INCLUDE "" CACHE PATH "Directory containing swofty_api.h and swofty/")
 if(SWOFTY_SDK_INCLUDE)
+  add_ers_test(overtake_tests tests/test_overtake.cpp)
+  target_include_directories(overtake_tests SYSTEM PRIVATE "${SWOFTY_SDK_INCLUDE}")
   add_ers_test(deployment_layer_tests tests/test_deployment_layer.cpp)
   target_include_directories(deployment_layer_tests SYSTEM PRIVATE "${SWOFTY_SDK_INCLUDE}")
 endif()

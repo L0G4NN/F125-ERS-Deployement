@@ -14,7 +14,7 @@ import math
 from itertools import chain
 from pathlib import Path
 
-from compare_traces import MARKER
+from compare_traces import MARKER, delivery_evidence, ot_flags
 from response import read_row
 
 
@@ -113,6 +113,9 @@ class Segment:
             self.straight_metrics["entry_tactical_target_pct"] = optional(start, "tactical_target_pct")
         self.totals = dict(duration_s=0., distance_m=0., deploy_kj=0., harvest_kj=0.,
                            braking_harvest_kj=0., full_throttle_harvest_kj=0.)
+        self.first_block = None
+        self.totals.update(ot_known_s=0., ot_active_s=0., ot_available_s=0., ot_unknown_s=0.,
+                           neutral_under_request_s=0., recovery_under_request_s=0., allowance_unknown_s=0.)
         for state in FLOWS + OUTCOMES:
             self.totals[state + "_s"] = self.totals[state + "_m"] = 0.
 
@@ -122,6 +125,18 @@ class Segment:
         self.modes.add(prev["raw_mode"])
         self.strategies.add(prev.get("strategy", "unknown"))
         t = self.totals
+        available, active = ot_flags(prev)
+        if active is None:
+            t["ot_unknown_s"] += dt
+        else:
+            t["ot_known_s"] += dt
+            t["ot_active_s"] += active * dt
+            t["ot_available_s"] += available * dt
+        evidence = delivery_evidence(prev)
+        if evidence in ("neutral_under_request", "recovery_under_request", "allowance_unknown"):
+            t[evidence + "_s"] += dt
+            if self.first_block is None:
+                self.first_block = prev
         t["duration_s"] += dt
         t["distance_m"] += metres
         t["deploy_kj"] += prev["deploy_w"] * dt / 1000
@@ -226,6 +241,16 @@ class Segment:
                    cut_seq=self.cut["seq"] if self.cut else None,
                    cut_outcome=self.cut.get("outcome") if self.cut else None,
                    braking_soc_pct=end["soc_pct"] if reason == "brake" else None)
+        block = self.first_block
+        row.update(first_block_m=block["dist_m"] if block else None,
+                   first_block_kmh=round(block["speed_mps"] * 3.6, 2) if block else None,
+                   first_block_soc_pct=block["soc_pct"] if block else None,
+                   first_block_nominal_kw=float(block["prior_nominal_w"])/1000 if block else None,
+                   first_block_deploy_kw=block["deploy_w"]/1000 if block else None,
+                   first_block_harvest_kw=block["harvest_k_w"]/1000 if block else None,
+                   first_block_left_j=block["deploy_left_j"] if block else None,
+                   first_block_ot_active=ot_flags(block)[1] if block else None,
+                   first_block_evidence=delivery_evidence(block) if block else None)
         for prefix, point in (("start_", start), ("end_", end)):
             for name in ("row", "seq", "t_s", "deploy_left_j", "harvest_left_j"):
                 row[prefix + name] = point[name]

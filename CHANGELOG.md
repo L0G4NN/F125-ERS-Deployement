@@ -1,5 +1,15 @@
 # Adaptive ERS 2026 release history
 
+## 0.17.0
+
+Windows x64 offline preview. Install one package. For Overtake diagnostics use Swofty 1.13.54, UDP 2026 and Record controller-rate ERS trace. Enable Include AI drivers to compare the field. Existing Race and Qualify settings still work.
+
+- Record changes in each matched driver's Overtake availability and activation. Export player and AI events with `python tools/overtake.py loader.log events.csv`. A stale flag becomes unknown. This observation cannot identify a manual Boost press and never changes deployment.
+- The straight and lap report records speed, charge, nominal and delivered power, recovery and remaining lap allowance at the first sustained delivery shortfall. It distinguishes neutral running, recovery and missing allowance evidence.
+- Select repeated lap numbers across a weekend using `python tools/compare_traces.py loader.log --list` and the new capture or generation filters.
+- Support up to 64 live vehicle IDs for controller state, deployment cleanup, rebuilds and trace selection. Packet 16 covers at most 24 participants. Test both 1.13.54 and 1.10.93 SDKs.
+- Automated and simulated tests cover these changes. In-game performance and packet coverage still require an offline run.
+
 ## 0.16.0
 
 Windows offline preview for Race and Qualify. Leave Apply ERS strategies, Learn observed lap energy and Straight-line assist enabled to test deployment timing.

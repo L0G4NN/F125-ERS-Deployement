@@ -11,18 +11,48 @@ IDENTITY = "track track_m session car participant driver_id player ai capacity_j
 NUMBERS = "t_s dist_m speed_mps soc_pct deploy_w harvest_k_w throttle brake prior_scale applied_scale".split()
 
 
-def read_lap(path, lap, control):
+def captures(stream):
+    """Number recording windows even if a later game process reuses a generation."""
+    capture = 0
+    entering = True
+    for number, line in enumerate(stream, 1):
+        if MARKER not in line:
+            if any(tag in line for tag in ("[adaptive-ers] track=", "[adaptive-ers] trace started",
+                                           "[adaptive-ers] trace reset")):
+                entering = True
+            continue
+        if entering:
+            capture += 1
+            entering = False
+        text, _, track = line.split(MARKER, 1)[1].partition(" track=")
+        fields = dict(pair.split("=", 1) for pair in text.split() if "=" in pair)
+        fields.update(track=track.strip(), capture=capture)
+        yield number, fields
+
+
+def list_captures(path):
+    groups = {}
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for _, fields in captures(stream):
+            key = tuple(fields.get(k, "?") for k in ("capture", "gen", "session", "car", "control", "track"))
+            groups.setdefault(key, set()).add(fields.get("lap", "?"))
+    for (capture, gen, session, car, control, track), laps in groups.items():
+        ordered = sorted(laps, key=lambda lap: int(lap) if lap.isdecimal() else -1)
+        print(f"capture={capture} gen={gen} session={session} car={car} control={control} "
+              f"laps={','.join(ordered)} track={track}")
+    if not groups:
+        raise ValueError(f"{path} has no trace rows")
+
+
+def read_lap(path, lap, control, *, gen=None, session=None, capture=None):
     """Read one continuous lap (or part of it). Reject ambiguous captures."""
     rows = []
     with path.open(encoding="utf-8", errors="replace") as stream:
-        for number, line in enumerate(stream, 1):
-            if MARKER not in line:
+        for number, fields in captures(stream):
+            if (fields.get("lap") != str(lap) or (gen is not None and fields.get("gen") != str(gen))
+                    or (session is not None and fields.get("session") != str(session))
+                    or (capture is not None and fields["capture"] != capture)):
                 continue
-            text, _, track = line.split(MARKER, 1)[1].partition(" track=")
-            fields = dict(pair.split("=", 1) for pair in text.split() if "=" in pair)
-            if fields.get("lap") != str(lap):
-                continue
-            fields["track"] = track.strip()
             try:
                 if not fields["track"]:
                     raise ValueError("missing track (use complete 0.7.1 and later trace lines)")
@@ -54,10 +84,10 @@ def read_lap(path, lap, control):
                     raise ValueError("missing decision")
                 if rows:
                     prev = rows[-1]
-                    if (fields["identity"] != prev["identity"] or fields["gen"] != prev["gen"]
+                    if (fields["capture"] != prev["capture"] or fields["identity"] != prev["identity"] or fields["gen"] != prev["gen"]
                             or fields["row"] != prev["row"] + 1 or fields["seq"] <= prev["seq"]
                             or fields["t_s"] < prev["t_s"] or fields["dist_m"] < prev["dist_m"]):
-                        raise ValueError("ambiguous lap, identity change or rewind")
+                        raise ValueError("ambiguous lap, identity change or rewind. Check --list and select a single capture")
             except (KeyError, ValueError) as error:
                 raise ValueError(f"{path} line {number} — {error}") from error
             rows.append(fields)
@@ -80,6 +110,41 @@ def stable(previous, current):
                     and p["gate"] in {"eligible", "stock", "negative_power"} for p in (previous, current)))
 
 
+def ot_flags(row):
+    # Negative, absent, invalid and stale flags are unknown, even if the SDK
+    # still has a cached value. Native mode 2 is a separate observation.
+    if row.get("ot") in ("changed", "recent") and all(row.get(k) in ("0", "1") for k in ("ot_avail", "ot_active")):
+        return int(row["ot_avail"]), int(row["ot_active"])
+    return None, None
+
+
+def delivery_evidence(row):
+    """Split sustained non-delivery by measured recovery and remaining allowance."""
+    outcome = row.get("outcome", "").upper()
+    if outcome == "RESERVE_HOLD":
+        return "reserve_hold"
+    if outcome == "LIMIT_REACHED":
+        return "lap_limit"
+    if outcome != "BLOCKED_DEPLOYMENT":
+        return None
+    try:
+        left = float(row["deploy_left_j"]) if row.get("deploy_left_j") is not None else math.nan
+        request = float(row["prior_nominal_w"])
+        blocked = float(row["no_delivery_s"])
+        delivered = float(row["deploy_w"])
+        recovery = float(row["harvest_k_w"])
+    except (KeyError, ValueError, TypeError):
+        return "unknown"
+    if (not all(map(math.isfinite, (request, blocked, delivered, recovery))) or
+            request < 10000 or blocked < .5 or not 0 <= delivered < 1000 or recovery < 0):
+        return "unknown"
+    if left == 0:
+        return "lap_limit"
+    if not math.isfinite(left) or left < 0:
+        return "allowance_unknown"
+    return "recovery_under_request" if recovery >= 1000 else "neutral_under_request"
+
+
 def power_fields(previous, current):
     # Align the verified command at t-1 with the measurement at t.
     def value(row, name):
@@ -96,7 +161,11 @@ def power_fields(previous, current):
         nominal = value(current, "prior_nominal_w")
     else:
         nominal = maximum * cell if maximum and cell is not None and cell >= 0 else None
-    return dict(prior_base_cell=value(previous, "base_cell"), prior_applied_cell=cell,
+    available, active = ot_flags(current)
+    return dict(ot=current.get("ot"), ot_avail=available, ot_active=active,
+                evidence=delivery_evidence(current), deploy_left_j=value(current, "deploy_left_j"),
+                harvest_left_j=value(current, "harvest_left_j"),
+                prior_base_cell=value(previous, "base_cell"), prior_applied_cell=cell,
                 prior_target_soc_pct=value(previous, "target_soc_pct"),
                 prior_pre_feedback_w=value(previous, "pre_feedback_w"),
                 prior_hold=value(previous, "hold"),
@@ -147,6 +216,9 @@ def compare(stock, active):
         if abs(reference["dist_m"] - at) > 10:
             continue
         pairs.append(dict(
+            stock_capture=reference.get("capture"), active_capture=current.get("capture"),
+            stock_gen=reference["gen"], active_gen=current["gen"], session=current["session"],
+            stock_ot_avail=ot_flags(reference)[0], stock_ot_active=ot_flags(reference)[1],
             dist_m=at, stock_dist_m=reference["dist_m"], gear=current["gear"], raw_mode=current["raw_mode"],
             stock_kmh=round(reference["speed_mps"] * 3.6, 2), active_kmh=round(current["speed_mps"] * 3.6, 2),
             delta_kmh=round((current["speed_mps"] - reference["speed_mps"]) * 3.6, 2),
@@ -165,14 +237,26 @@ def compare(stock, active):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stock", type=Path)
-    parser.add_argument("active", type=Path)
-    parser.add_argument("--lap", required=True, type=int, help="lap number in the stock log, also used for active by default")
+    parser.add_argument("active", type=Path, nargs="?")
+    parser.add_argument("--list", action="store_true", help="list captures in the first log and exit")
+    parser.add_argument("--session", type=int, help="require this numeric session type in both runs")
+    for side in ("stock", "active"):
+        parser.add_argument(f"--{side}-gen", type=int, help=f"select the {side} session generation")
+        parser.add_argument(f"--{side}-capture", type=int, help=f"select the {side} recording number from --list")
+    parser.add_argument("--lap", type=int, help="lap number in the stock log, also used for active by default")
     parser.add_argument("--active-lap", type=int)
     parser.add_argument("--csv", type=Path, help="create a new CSV with the matched samples")
     args = parser.parse_args()
     try:
+        if args.list:
+            list_captures(args.stock)
+            return
+        if args.active is None or args.lap is None:
+            parser.error("provide both logs and --lap, or use --list with a single log")
         lap = args.active_lap if args.active_lap is not None else args.lap
-        pairs = compare(read_lap(args.stock, args.lap, 0), read_lap(args.active, lap, 1))
+        stock = read_lap(args.stock, args.lap, 0, gen=args.stock_gen, session=args.session, capture=args.stock_capture)
+        active = read_lap(args.active, lap, 1, gen=args.active_gen, session=args.session, capture=args.active_capture)
+        pairs = compare(stock, active)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=list(pairs[0]))

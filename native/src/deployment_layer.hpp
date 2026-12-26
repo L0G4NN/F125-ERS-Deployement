@@ -1,6 +1,6 @@
 #pragma once
 
-#include <swofty_api.h>
+#include "vehicle_slots.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,7 +55,7 @@ class DeploymentLayers {
         "ers.hotlap.gear_1", "ers.hotlap.gear_2", "ers.hotlap.gear_3", "ers.hotlap.gear_4",
         "ers.hotlap.gear_5", "ers.hotlap.gear_6", "ers.hotlap.gear_7", "ers.hotlap.gear_8"
     };
-    std::array<Slot, SWOFTY_LIVE_MAX_CARS> slots_{};
+    std::array<Slot, vehicle_slots> slots_{};
     const SwoftyCarOps* field_ops_{};
     std::array<uint32_t, paths.size()> fields_{};
 

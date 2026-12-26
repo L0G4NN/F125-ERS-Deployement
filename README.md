@@ -1,6 +1,6 @@
 # Adaptive ERS 2026
 
-**[Download v0.16.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.16.0-preview/Adaptive-ERS-2026-0.16.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.16.0-preview/Adaptive-ERS-2026-0.16.0-preview.zip) · [Changelog](CHANGELOG.md)
+**[Download v0.17.0 for Windows](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.17.0-preview/Adaptive-ERS-2026-0.17.0-preview.swoftyaddon)** · [ZIP](https://github.com/L0G4NN/F125-ERS-Deployement/releases/download/v0.17.0-preview/Adaptive-ERS-2026-0.17.0-preview.zip) · [Changelog](CHANGELOG.md)
 
 Adaptive ERS manages battery use for the player and AI in F1 25 offline races, sprints and qualifying with 2026 cars. The game controls actual power delivery and recovery.
 
@@ -8,7 +8,7 @@ Adaptive ERS manages battery use for the player and AI in F1 25 offline races, s
 
 Drop the standalone `.swoftyaddon` or the equivalent ZIP onto the Swofty Launcher Addons page and enable **Adaptive ERS 2026** in your profile. Install only one package. Source archives omit the DLL.
 
-Use Swofty Launcher 1.10.86 or newer. CI builds against SDK 1.10.93. The minimum launcher version comes from the manifest. Gameplay compatibility across all intermediate builds remains unverified.
+Use **Swofty Launcher 1.13.54 or newer** for the multi-session telemetry fix. CI packages the 1.13.54 SDK build and tests a separate 1.10.93 compatibility build. The manifest retains 1.10.86 as its minimum. Older cores can lack Overtake flags or wide vehicle support. Gameplay compatibility across all intermediate builds remains unverified.
 
 If the strategy row appears but left/right does nothing, check the game build against [Swofty MFD support](https://launcher.swofty.net/reference/std/mfd.html). Input is documented on the reference build and Steam 1.0.145. Include your game and launcher versions when reporting input problems.
 
@@ -17,6 +17,23 @@ If the strategy row appears but left/right does nothing, check the game build ag
 - **Straight-line assist (experimental)** is enabled by default for both the player and included AI. Supported gear settings can now rise above stock. Switch this off to retain the reduction-only controller.
 - A native Overtake interval can contribute to learning the circuit. A pause releases active changes and discards the incomplete lap while preserving completed history on a continuous timeline.
 - Search `loader.log` for `[adaptive-ers-clip]` to find sustained recovery under power. Compare matching laps with the [trace tool](tools/compare_traces.py).
+
+## Overtake diagnostics in 0.17
+
+1. Enable UDP telemetry in F1 25 with format **2026**. With Input Overlay 0.7.0 use localhost, port 20777, broadcast off and 60 Hz. Adaptive ERS reads Swofty's existing feed and opens no socket.
+2. Enable **Record controller-rate ERS trace**. Keep **Trace vehicle ID** at -1 for the player's detailed trace. Turn on **Include AI drivers** for opponents. For an observation-only run disable **Apply ERS strategies**.
+3. Drive an offline qualifying or race session. Use the tools below from the source checkout with Python 3.9 or newer and new CSV filenames.
+
+```sh
+python tools/overtake.py loader.log events.csv
+python tools/summary.py loader.log summary.csv
+```
+
+The event CSV shows observed changes for every included driver with lap, distance, speed, charge and power. The console groups player and AI samples by track, session, generation and control setting. Compare individual drivers in the CSV. Group totals depend on how many cars were included. A change in availability alone never counts as an activation. The game can change flags between polls.
+
+The detailed trace separates `ot_avail` from `ot_active`. Unknown is -1, off is 0 and on is 1. Swofty supplies no per-packet timestamp. A change in the same driver's bits gives evidence of an update. The trace marks the observation `changed` or briefly `recent` and returns to unknown after 250 ms without another change. A constant valid signal can therefore be undercounted. Check `ot_unknown_s` alongside `ot_active_s`. These flags do not identify manual Boost. They never enter the controller or its learning model.
+
+The controller supports 64 vehicle slots on wide cores. Overtake observations require a matching field of at most 24 participants. UDP 2025, missing identity or missing packet 16 leaves this diagnostic unknown. [Read the matching rules](docs/telemetry-capabilities.md).
 
 ## Power response in 0.16
 
@@ -128,6 +145,7 @@ Open the CSV and filter for `kind=straight`. Find the section by lap and distanc
 - Compare `entry_soc_pct`, `cut_soc_pct` and `braking_soc_pct`. The cut is the first observed transition below 1 kW of deployment while still on the straight. A missing cut or brake observation leaves the field blank.
 - On straight rows compare `forecast_cut_s` and `forecast_usable_kj` with `neutral_start_s`, `neutral_start_m` and `useful_delivery_kj`. Times use the trace clock. The first sustained neutral period lasts at least 0.5 s. It may include a deliberate hold, so check the outcome before attributing it to clipping. Older logs leave unsupported predictions blank.
 - Check `neutral_s` and `neutral_m`. Both measured deployment and MGU-K recovery were below 1 kW. A steady HUD percentage alone cannot establish this.
+- Inspect `first_block_m`, `first_block_kmh`, `first_block_soc_pct`, `first_block_nominal_kw`, `first_block_deploy_kw`, `first_block_harvest_kw` and `first_block_left_j` together. These describe the first sustained shortfall with a verified command. The three durations `neutral_under_request_s`, `recovery_under_request_s` and `allowance_unknown_s` start once the half-second threshold is reached. An empty field means there was no supported observation.
 - Compare `reserve_hold_s` with `blocked_deployment_s`. A hold follows a verified zero command for reserve protection. Blocked delivery requires a positive verified nominal command of at least 10 kW and less than 1 kW delivered for at least 0.5 s, even with zero recovery. The initial waiting period counts as low delivery. A confirmed exhausted deployment allowance has its own outcome.
 - Inspect `harvest_kj`, `braking_harvest_kj` and `full_throttle_harvest_kj` on the lap row. A `superclipping_candidate` flags sustained full-throttle recovery alongside speed loss. Check footage for gradient, traffic and other causes.
 - Each lap row covers uninterrupted observed intervals only. Gaps, flashbacks and lap boundaries split the report. Energy is an estimate using interval-start power and the following controller step. Older traces use elapsed log time. Missing command evidence stays unknown.
@@ -146,7 +164,14 @@ For validation, collect matched offline runs with strategies off, strategies on 
 
 ### Compare two captures
 
-Save one capture per file. Use the same circuit, driver, car slot, session type and battery capacity for both runs. With Python 3.9 or newer, run the following from the source checkout. Use the lap numbers shown in the logs.
+A single weekend log can contain several captures. List them first and select the stock and active recordings separately. For example, if the list shows a stock race in capture 2 and a controlled race in capture 4, use
+
+```sh
+python tools/compare_traces.py loader.log --list
+python tools/compare_traces.py loader.log loader.log --lap 4 --session 15 --stock-capture 2 --active-capture 4 --csv comparison.csv
+```
+
+You can also filter by `--stock-gen` and `--active-gen`. The tool rejects overlapping recordings and different session types. For separate files, use the same circuit, driver, car slot, session type and battery capacity for both runs. With Python 3.9 or newer, run the following from the source checkout. Use the lap numbers shown in the logs.
 
 ```sh
 python tools/compare_traces.py stock.log active.log --lap 4 --active-lap 5 --csv comparison.csv

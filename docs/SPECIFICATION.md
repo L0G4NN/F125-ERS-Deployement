@@ -2,16 +2,22 @@
 
 | Document control | Value |
 |---|---|
-| Revision | 3.1 |
-| Updated | 23 December 2026 |
+| Revision | 3.2 |
+| Updated | 26 December 2026 |
 | Project | F125-ERS-Deployement (standalone F1 25 Swofty addon) |
-| Development preview | v0.16.0 preview |
-| Main baseline | v0.14.0 preview |
+| Development preview | v0.17.0 preview |
+| Main baseline | v0.16.0 preview |
 | Status | Active deployment preview; compiled and mock-tested, not validated in live gameplay |
 | Scope | Windows only, offline single-player 2026 ERS cars; player and AI |
 | Supersedes | Original Revision 1.0 design and subsequent v0.1–0.6 interim plans; historical docs remain research notes |
 
 **Reading convention:** IMPLEMENTED = present in baseline source; CI VERIFIED = compiled/tested by GitHub Actions with portable or fake SDK fixtures, not a live game; REQUIRED = intended behaviour / acceptance condition not yet proven; PROPOSED = design recommendation for future work. Revision 2.3 adds the weighted planner. Historical CI evidence refers to the named baseline.
+
+### 0.17.0 Telemetry and driver identification
+
+Use [the 1.13.54 feed](telemetry-capabilities.md) for optional diagnostics only. Observe changes in known flags for a unique participant. Clear state across gaps, driver changes, rebuilds, pauses and session transitions. Keep player and AI samples separate. Retain previous deployment decisions and native Overtake behaviour. Report sustained non-delivery by remaining allowance and measured recovery. A missing allowance stays unknown.
+
+The Windows package uses SDK 1.13.54. CI also compiles against 1.10.93. The 64-bit rebuild mask and deployment slots follow the live vehicle bound. The packet feed remains limited to 24. The 0.17 changes supersede older SDK and test limits below.
 
 ### 0.16.0 Delivery windows and Race tactics
 
@@ -95,7 +101,7 @@ The review reproduced a high-charge zero request in a synthetic case. A 4 MJ bat
 
 Race and Qualify now take the larger of the stock straight budget and the current straight's distance share of existing charge above the finish target. The first straight in this example receives 600 kJ over 5 s. That gives a 120 kW planning reference, a 34.29% request and a 30% gear-cell multiplier after rounding down. The game still determines actual watts. The trade-off is earlier spending and potentially less assist on later straights. This example does not establish the cause of the reported in-game slowdown.
 
-The regression suite covers 300,000 seeded decisions and simulated callback runs of 22 cars for 70 laps and 32 cars for six laps at 900 samples per car per lap. These runs check stock separation, learning, per-car actuation, native-mode isolation and restoration. They use scripted driver inputs and battery values with a fake core. They cannot measure actual core overhead or AI lap times.
+The regression suite covers 300,000 seeded decisions and simulated callback runs of 22 cars for 70 laps and 32 and 64 cars for six laps at 900 samples per car per lap. These runs check stock separation, learning, per-car actuation, native-mode isolation and restoration. They use scripted driver inputs and battery values with a fake core. They cannot measure actual core overhead or AI lap times.
 
 ## 1. Objective and non-goals
 
@@ -109,7 +115,7 @@ Keep F125 Input Overlay separate. Reuse supported Swofty interfaces; do not patc
 
 - dev v0.7.0 includes real calls to the Swofty named car-operations layer API, not merely shadow recommendations. Main v0.5.0 is older; do not describe dev as merged or released. At review, dev was four commits ahead and one behind main; closed PR #1 is historical. No GitHub Releases were listed.
 - CI for the exact dev baseline succeeded on Windows (ClangCL DLL build, native callback fixture, gear-layer and portable tests) and Ubuntu (portable and SDK gear-layer tests). Windows preview artifact **Adaptive-ERS-2026-0.7.0-preview** exists. No real-game recording or live Steam/EA runtime result was provided for this review. Passing mocked readback is not proof of changed shaft power, pace, native boost or correct recovery.
-- Manifest requires launcher >=1.10.86; CI pins Swofty v1.10.93 commit 1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d. Upstream latest at review: v1.10.99, published 2 December 2026 11:23:17 UTC. The API, live, MFD, cars and events headers were byte-identical between the pin and v1.10.99. No v1.10.99 DLL rebuild or gameplay test was performed; retain the reproducible pin until a dedicated compatibility run.
+- Manifest requires launcher >=1.10.86; the historical workflow pinned Swofty v1.10.93 commit 1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d. Upstream latest at review: v1.10.99, published 2 December 2026 11:23:17 UTC. The API, live, MFD, cars and events headers were byte-identical between the pin and v1.10.99. No v1.10.99 DLL rebuild or gameplay test was performed; retain the reproducible pin until a dedicated compatibility run.
 - SDK heading refers to ERS fields as v7 while the tagged table reports v5; the current design checks table >=2, actual named field resolution, expected field ID, per-car handle and readback rather than rejecting a working v5 table. Swofty field availability is still build dependent. MFD left/right support is documented for reference build and Steam 1.0.145; other builds can display a row without usable input.
 
 ## 3. Architecture and ownership
@@ -182,8 +188,8 @@ Required: retain native modes and user boost priority; no forced gear changes, e
 | straight_assist | true | Experimental minimum deployment fraction on eligible straights |
 | include_ai | true | Observe/control eligible AI independently |
 | learn_laps | true | Per-car observed/stock learning |
-| trace_enabled | false | Capture up to 144,000 accepted controller samples for one vehicle in loader.log. Toggle off for a poll and on to rearm. |
-| trace_vehicle | -1 | Follow the player (-1) or select a vehicle slot (0–31). Opponent capture requires include_ai. |
+| trace_enabled | false | Capture up to 144,000 accepted samples for one vehicle and Overtake changes for included drivers in loader.log. Toggle off for a poll and on to rearm. |
+| trace_vehicle | -1 | Follow the player (-1) or select a vehicle slot (0–63). Opponent capture requires include_ai. |
 | probe_ers_fields | false | Read-only capability diagnostics |
 | reserve_percent | 5 | Minimum planned SOC (0–50, step 5) |
 | max_soc_percent | 80 | Maximum planned SOC (55–100, step 5) |
@@ -194,7 +200,7 @@ Required: explain that apply_strategy and include_ai are currently **on by defau
 
 ## 6. Sampling, identity and lifecycle
 
-IMPLEMENTED: nominal 10 Hz planner/sample (0.1 s), 1 Hz per-car status log. Bounded 32 vehicle slots; use vehicle IDs, not UDP slots or classification position. Player-only stock observation uses a single-car read when the player ID is valid. Active control with a car-operations table reads the grid to check the reported racers, even when AI control is off. Verify snapshot sequence before and after car collection; duplicate samples are ignored and stale >0.25 s invalidates state. Poll timing is not guaranteed in-game. Required have bits for session and car must be present; session type 5–14 treated as qualifying and 15–17 as race/sprint by current code; HUD visible, no safety car, red/yellow or chequered flag; finite track length, 2026 ERS class (1), racer, active result status, not in pits, speed >10 m/s. Verify session enum mappings on target builds. The mandatory pit state is supplemented by the available pit-lane status, limiter, pit timer and local yellow flag. Missing advertised detail or a mismatched detail vehicle rejects the car. The SDK can omit optional signals. Explicit Time Trial, hidden HUD reasons and an empty track key reject the session.
+IMPLEMENTED: nominal 10 Hz planner/sample (0.1 s), 1 Hz per-car status log. Up to 64 vehicle slots; use vehicle IDs, not UDP slots or classification position. Without tracing, player-only stock observation uses a single-car read when the player ID is valid. Active control with a car-operations table reads the grid to check the reported racers, even when AI control is off. Verify snapshot sequence before and after car collection; duplicate samples are ignored and stale >0.25 s invalidates state. Poll timing is not guaranteed in-game. Required have bits for session and car must be present; session type 5–14 treated as qualifying and 15–17 as race/sprint by current code; HUD visible, no safety car, red/yellow or chequered flag; finite track length, 2026 ERS class (1), racer, active result status, not in pits, speed >10 m/s. Verify session enum mappings on target builds. The mandatory pit state is supplemented by the available pit-lane status, limiter, pit timer and local yellow flag. Missing advertised detail or a mismatched detail vehicle rejects the car. The SDK can omit optional signals. Explicit Time Trial, hidden HUD reasons and an empty track key reject the session.
 
 Identity combines session generation, session type, track key/length, vehicle slot, participant, player/AI role and available team, driver and race number. The layer also checks the native handle. The SDK may report an unknown participant and no extra identity. Same-role slot reuse can then be indistinguishable without a rebuild event. Reset state on changed track/session, slot reuse, invalid sample, rewind, invalid sequence or relevant capacity change. Session start/end/unload, pause/resume and car built/reset events are registered; rebuild events mark a bit for cleanup at next frame. Ended generation is rejected. Clean up on disable, loss of eligibility, gear/mode changes and unavailable core. Failure to subscribe to any basic session or pause/resume callback disables adjustments. Missing typed car rebuild events are logged. Pausing, deactivating or clearing stale state cannot make a previously seen sequence fresh. An unavailable handle during removal leaves cleanup pending until a different handle or updated cell can be verified.
 

@@ -11,6 +11,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
+        sdk: [current, legacy]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +20,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Swofty-Developments/SwoftyLauncher
-          ref: 1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d # v1.10.93
+          # 1.13.54 ships. Keep the 1.10.93 compatibility build as a regression check.
+          ref: ${{ matrix.sdk == 'current' && 'b3cf1708d8a7d4cbaa184fa559b1188dd27d4334' || '1062e39ebaa2e65cbfe8a47c0f8b0acadbbfd07d' }}
           path: sdk
           sparse-checkout: packages/sdk/include
           persist-credentials: false
@@ -30,7 +32,7 @@ jobs:
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
       - name: Stage tested Windows addon
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.sdk == 'current'
         shell: pwsh
         run: |
           $manifest = Get-Content swofty.json -Raw | ConvertFrom-Json
@@ -39,7 +41,7 @@ jobs:
           Copy-Item build/Release/adaptive_ers.dll package/native/
           "addon_version=$($manifest.version)" >> $env:GITHUB_ENV
       - name: Upload installable preview ZIP
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.sdk == 'current'
         uses: actions/upload-artifact@v4
         with:
           name: Adaptive-ERS-2026-${{ env.addon_version }}-preview
